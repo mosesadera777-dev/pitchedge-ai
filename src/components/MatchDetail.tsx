@@ -1,0 +1,296 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import { Calculator, Minus, TrendingUp, X } from "lucide-react";
+import { useBankroll } from "../hooks/use-preferences";
+import { calculateExpectedValue, calculateKellyUnits } from "../lib/analytics";
+import { CATEGORY_META } from "../lib/categories";
+import { formatKickoff, formatMoney } from "../lib/format";
+import type { FootballMatch, KeyFactor, TeamStrength } from "../types/football";
+import FormBadges from "./FormBadges";
+import ProbabilityBar from "./ProbabilityBar";
+import SavePickButton from "./SavePickButton";
+import { InlineDisclaimer } from "./ui/Disclaimer";
+
+const TRACKED_STAKE_UNITS = 1;
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <section className="space-y-3">
+      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function FactorRow({ factor, home, away }: { factor: KeyFactor; home: string; away: string }) {
+  const tone =
+    factor.favours === "home"
+      ? "text-emerald-300 bg-emerald-500/10"
+      : factor.favours === "away"
+      ? "text-sky-300 bg-sky-500/10"
+      : "text-slate-400 bg-slate-500/10";
+  const who = factor.favours === "home" ? home : factor.favours === "away" ? away : "Neutral";
+  return (
+    <li className="flex items-start justify-between gap-3 rounded-lg bg-slate-950/60 px-3 py-2.5">
+      <div className="min-w-0">
+        <div className="text-xs font-medium text-slate-200">{factor.label}</div>
+        <div className="text-[11px] text-slate-400">{factor.detail}</div>
+      </div>
+      <span className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${tone}`}>
+        {factor.favours === "neutral" ? <Minus size={10} /> : <TrendingUp size={10} />}
+        {who}
+      </span>
+    </li>
+  );
+}
+
+function ComparisonTable({ home, away, homeName, awayName }: {
+  home: TeamStrength; away: TeamStrength; homeName: string; awayName: string;
+}) {
+  const rows: Array<[string, string, string]> = [
+    ["League position", `#${home.position}`, `#${away.position}`],
+    ["Points / game", home.ppg.toFixed(2), away.ppg.toFixed(2)],
+    ["Goals scored / game", home.gfPerGame.toFixed(2), away.gfPerGame.toFixed(2)],
+    ["Goals conceded / game", home.gaPerGame.toFixed(2), away.gaPerGame.toFixed(2)],
+    ["Matches played", String(home.played), String(away.played)],
+  ];
+  return (
+    <div className="overflow-hidden rounded-lg border border-slate-800">
+      <table className="w-full text-xs">
+        <thead className="bg-slate-950/60 text-[11px] text-slate-400">
+          <tr>
+            <th className="px-3 py-2 text-left font-medium">Season trend</th>
+            <th className="px-3 py-2 text-right font-semibold text-emerald-300">{homeName}</th>
+            <th className="px-3 py-2 text-right font-semibold text-sky-300">{awayName}</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-slate-800/70 tabular-nums">
+          {rows.map(([label, h, a]) => (
+            <tr key={label}>
+              <td className="px-3 py-2 text-slate-400">{label}</td>
+              <td className="px-3 py-2 text-right text-slate-100">{h}</td>
+              <td className="px-3 py-2 text-right text-slate-100">{a}</td>
+            </tr>
+          ))}
+          <tr>
+            <td className="px-3 py-2 text-slate-400">Last 5</td>
+            <td className="px-3 py-2 text-right"><FormBadges form={home.form} /></td>
+            <td className="px-3 py-2 text-right"><FormBadges form={away.form} /></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function OddsCalculator({ match }: { match: FootballMatch }) {
+  const [raw, setRaw] = useState("");
+  const [bankroll] = useBankroll();
+  const inputId = useId();
+  const odds = Number(raw);
+  const valid = raw !== "" && Number.isFinite(odds) && odds > 1.01 && odds < 1000;
+  const ev = valid ? calculateExpectedValue(match.pickProbability, odds) : null;
+  const units = valid ? calculateKellyUnits(match.pickProbability, odds) : 0;
+
+  return (
+    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+      <label htmlFor={inputId} className="flex items-center gap-2 text-xs font-medium text-slate-300">
+        <Calculator size={14} className="text-slate-400" />
+        Compare with your bookmaker&apos;s odds
+      </label>
+      <div className="mt-2 flex items-center gap-2">
+        <input
+          id={inputId}
+          inputMode="decimal"
+          placeholder={`e.g. ${(match.fairOdds + 0.1).toFixed(2)}`}
+          value={raw}
+          onChange={(e) => setRaw(e.target.value.replace(",", "."))}
+          className="w-28 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-white tabular-nums placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+        />
+        <span className="text-[11px] text-slate-500">decimal odds</span>
+      </div>
+      {raw !== "" && !valid && <p className="mt-2 text-[11px] text-amber-300">Enter decimal odds above 1.01.</p>}
+      {valid && ev !== null && (
+        <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+          <div className="rounded-md bg-slate-900 p-2">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">Model edge (EV)</div>
+            <div className={`font-semibold tabular-nums ${ev > 0 ? "text-emerald-300" : "text-rose-300"}`}>
+              {ev > 0 ? "+" : ""}{ev}%
+            </div>
+          </div>
+          <div className="rounded-md bg-slate-900 p-2">
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">¼-Kelly size</div>
+            <div className="font-semibold tabular-nums text-white">
+              {units > 0 ? `${units}u · ${formatMoney((units * bankroll) / 100)}` : "No edge"}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function MatchDetail({ match, onClose }: { match: FootballMatch; onClose: () => void }) {
+  const closeRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const meta = CATEGORY_META[match.category];
+  const { day, time } = formatKickoff(match.kickoff);
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    closeRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+      previouslyFocused?.focus();
+    };
+  }, [onClose]);
+
+  return (
+    <div className="fixed inset-0 z-50 flex justify-end">
+      <div aria-hidden onClick={onClose} className="absolute inset-0 bg-black/60 backdrop-blur-sm" />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        className="relative flex h-full w-full max-w-xl flex-col overflow-hidden border-l border-slate-800 bg-slate-950 shadow-2xl"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-slate-800 px-5 py-4">
+          <div className="min-w-0">
+            <div className="text-[11px] text-slate-400">
+              {match.league} · {day} · {time}
+            </div>
+            <h2 id={titleId} className="mt-1 truncate text-lg font-semibold text-white">
+              {match.homeTeam} <span className="text-slate-500">vs</span> {match.awayTeam}
+            </h2>
+          </div>
+          <button
+            ref={closeRef}
+            type="button"
+            onClick={onClose}
+            aria-label="Close prediction breakdown"
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="flex-1 space-y-7 overflow-y-auto px-5 py-5">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset ${meta.badge}`}>
+                {meta.label}
+              </span>
+              <span className="text-[11px] text-slate-500">{meta.description}</span>
+            </div>
+            <div className="mt-4 grid grid-cols-3 gap-3 text-center">
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">Pick</div>
+                <div className={`mt-0.5 text-sm font-semibold ${match.category === "avoid" ? "text-slate-400" : "text-emerald-300"}`}>
+                  {match.recommendedPick}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">Probability</div>
+                <div className="mt-0.5 text-sm font-semibold tabular-nums text-white">{match.pickProbability}%</div>
+              </div>
+              <div>
+                <div className="text-[10px] uppercase tracking-wider text-slate-500">Confidence</div>
+                <div className="mt-0.5 text-sm font-semibold tabular-nums text-white">{match.confidence}%</div>
+              </div>
+            </div>
+            {match.avoidReason && (
+              <p className="mt-3 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-200">{match.avoidReason}</p>
+            )}
+          </div>
+
+          <Section title="Outcome probabilities">
+            <ProbabilityBar match={match} size="lg" />
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="rounded-lg bg-slate-900/60 px-3 py-2">
+                <span className="text-slate-500">Expected goals (total) </span>
+                <span className="font-semibold tabular-nums text-white">{match.expectedGoals.toFixed(1)}</span>
+              </div>
+              <div className="rounded-lg bg-slate-900/60 px-3 py-2">
+                <span className="text-slate-500">Fair odds (pick) </span>
+                <span className="font-semibold tabular-nums text-white">{match.fairOdds.toFixed(2)}</span>
+              </div>
+            </div>
+            {match.dataQuality === "partial" && (
+              <p className="text-[11px] text-amber-300/90">
+                Partial data: one or both teams have no current league table, so this estimate leans on league averages.
+              </p>
+            )}
+          </Section>
+
+          <Section title="Key factors">
+            <ul className="space-y-1.5">
+              {match.keyFactors.map((f) => (
+                <FactorRow key={f.label} factor={f} home={match.homeTeam} away={match.awayTeam} />
+              ))}
+            </ul>
+            <p className="text-xs leading-relaxed text-slate-400">{match.tacticalEdge}</p>
+          </Section>
+
+          {match.homeStrength && match.awayStrength && (
+            <Section title="Historical trends">
+              <ComparisonTable
+                home={match.homeStrength}
+                away={match.awayStrength}
+                homeName={match.homeCode}
+                awayName={match.awayCode}
+              />
+            </Section>
+          )}
+
+          {(match.likelyScorers.length > 0 || match.likelyCarded.length > 0) && (
+            <Section title="Player props">
+              <div className="grid gap-2 sm:grid-cols-2">
+                {[...match.likelyScorers.map((p) => ({ ...p, kind: "Goal" as const })),
+                  ...match.likelyCarded.map((p) => ({ ...p, kind: "Card" as const }))].map((p) => (
+                  <div key={`${p.kind}-${p.name}`} className="rounded-lg bg-slate-900/60 px-3 py-2 text-xs">
+                    <div className="flex justify-between font-medium text-slate-100">
+                      <span>{p.name} <span className="text-slate-500">({p.team})</span></span>
+                      <span className={p.kind === "Goal" ? "text-emerald-300" : "text-amber-300"}>
+                        {p.kind} {p.probability}%
+                      </span>
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-400">{p.reason}</p>
+                  </div>
+                ))}
+              </div>
+            </Section>
+          )}
+
+          <Section title="Match officials">
+            <p className="text-xs text-slate-300">
+              Referee: <span className="font-medium text-white">{match.refereeName}</span>
+              {match.refereeAvgCards !== null && (
+                <span className="text-slate-400"> · avg {match.refereeAvgCards} cards / game</span>
+              )}
+            </p>
+          </Section>
+
+          {match.category !== "avoid" && (
+            <Section title="Value check">
+              <OddsCalculator match={match} />
+            </Section>
+          )}
+
+          <InlineDisclaimer />
+        </div>
+
+        <div className="border-t border-slate-800 bg-slate-950 px-5 py-4">
+          <SavePickButton match={match} odds={match.fairOdds} stakeUnits={TRACKED_STAKE_UNITS} />
+          <p className="mt-2 text-center text-[10px] text-slate-500">
+            Tracked at a flat {TRACKED_STAKE_UNITS}u stake at fair odds to measure model accuracy.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
