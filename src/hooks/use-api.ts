@@ -4,6 +4,7 @@ import useSWR from "swr";
 import { useDataMode } from "./use-preferences";
 import type { MatchesResponse, PlayersResponse, SavedPrediction, StandingsResponse } from "../types/football";
 import type { TrackRecord } from "../lib/track-record";
+import type { SlipsResponse } from "../lib/slips";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: unknown) {
@@ -39,6 +40,12 @@ export function usePlayers() {
   const [mode] = useDataMode();
   const key = mode === "demo" ? "/api/players?demo=1" : "/api/players";
   return useSWR<PlayersResponse>(key, fetchJson, { ...SWR_OPTS, refreshInterval: 15 * 60_000 });
+}
+
+export function useSlips() {
+  const [mode] = useDataMode();
+  const key = mode === "demo" ? "/api/slips?demo=1" : "/api/slips";
+  return useSWR<SlipsResponse>(key, fetchJson, { ...SWR_OPTS, refreshInterval: 10 * 60_000 });
 }
 
 export function useStandings(league: string) {

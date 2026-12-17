@@ -18,6 +18,7 @@
   },
   // Native Workers rate limiting, shared per Cloudflare location.
   // Used by src/lib/rate-limit.ts; falls back to in-memory limits when absent.
+  // WRITE_RATE_LIMITER also guards the public jackpot analyzer (keys prefixed "analyze:").
   "ratelimits": [
     {
       "name": "LOGIN_RATE_LIMITER",
@@ -30,7 +31,7 @@
       "simple": { "limit": 30, "period": 60 }
     }
   ]
-  // Optional: a global KV cache for API-Football player stats, shared by every Cloudflare
+  // Optional: a global KV cache for API-Football player stats and frozen slips, shared by every Cloudflare
   // location so the 100 requests/day quota is spent once per 12 h worldwide. Without it,
   // stats are cached per location (Cache API) and per isolate. To enable:
   //   npx wrangler kv namespace create PROPS_CACHE

@@ -21,6 +21,8 @@ the model's real hit rate is always visible.
 | **Prediction breakdown** | Probability split, model pick, confidence, expected goals, fair odds, key factors, form and season trends side by side. |
 | **Value check** | Enter a bookmaker's odds to see expected value and a quarter-Kelly stake against your bankroll. |
 | **Player props** | Anytime goalscorer, 1+ shot on target, assist and card probabilities with expected minutes and season form for every upcoming fixture — live from API-Football when `API_FOOTBALL_KEY` is set. |
+| **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. |
+| **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Each leg is tagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **DOUBLE CHANCE COVER**, covers are allocated optimally, and the ticket can be copied or downloaded. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
 | **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles. |
 | **Track record** | Save picks to Postgres, settle them as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
@@ -49,6 +51,7 @@ dialogs and reduced-motion support.
 ```
 app/
   page.tsx, standings/, analytics/, players/, history/, settings/   ← routes (thin server components)
+  betslips/, jackpots/             ← slip builder + jackpot analyzer
   methodology/, privacy/, terms/   ← trust pages · robots.ts, sitemap.ts ← SEO
   api/
     matches/route.ts     GET  fixtures + predictions (live → demo fallback), CDN-cached
@@ -56,6 +59,9 @@ app/
     history/route.ts     GET (public) · POST / PATCH / DELETE (admin only, validated, no-store)
     auth/login|logout|session   admin session cookie (rate-limited, CSRF-checked)
     players/route.ts     GET  player prop projections (live → demo fallback), CDN-cached
+    slips/route.ts       GET  frozen daily + weekly slips, CDN-cached
+    jackpots/slate       GET  ?size=13..17 weekend slate from upcoming fixtures
+    jackpots/analyze     POST public, same-origin, rate-limited, validated jackpot analysis
     health/route.ts      GET  which services are configured (booleans only)
 src/
   lib/
@@ -66,6 +72,11 @@ src/
     edge-cache.ts        layered cache: memory → Cloudflare Cache API → optional KV, stale-if-error
     player-props.ts      per-90 shrinkage + Poisson projections, team-name matching (pure, tested)
     props-service.ts     joins fixtures + player stats → projections; demo fallback (server-only)
+    slips.ts             market pricing, risk-adjusted leg ranking, daily/weekly slips (pure, tested)
+    jackpot.ts           leg classification, exact cover allocation (DP), parser, validation (pure, tested)
+    slips-service.ts     per-day / per-week frozen slips in the shared edge cache (server-only)
+    jackpot-service.ts   slate builder; resolves legs via model, odds, blend or priors (server-only)
+    shared-cache.ts      process-wide layered cache (memory → Cache API → optional KV)
     site.ts              canonical URL + per-page metadata (OpenGraph, Twitter)
     track-record.ts      validation, P/L, hit-rate/ROI aggregation (pure, tested)
     demo-data.ts         seeded sample tables + fixtures
@@ -114,6 +125,25 @@ cards leaderboards):
    Regular penalty takers get a small goal-rate boost.
 
 Lineups and injuries are not known in advance, so every projection assumes the player is available.
+
+### Betslips and jackpots
+
+- **Markets.** Each fixture is priced for 1X2, double chance (1X/X2), draw no bet, over 1.5 goals and under 3.5 goals.
+  The totals use a Poisson model on the match's expected goals. A leg's probability is the chance that it doesn't
+  lose: with draw no bet, a draw returns the stake.
+- **Ranking.** Each leg's score is its probability × (0.6 + 0.4 × confidence), reduced by 15% when table data is
+  partial. A leg also needs a minimum fair price: 1.20 on the daily slip and 1.10 on the weekly one. Each slip takes
+  one leg per fixture and at most two goal-total legs, so it isn't one correlated bet on goals.
+- **Daily Top-5.** Uses today's fixtures (UTC) and tops up from the next 48 hours only if needed.
+- **Safe Weekly.** Uses the next 7 days. Every leg must be at least 70% likely not to lose and have confidence of
+  50 or more, with a small bonus for home favourites, double-chance cover and tight defences.
+- **Slip metrics.** The combined probability assumes the matches are independent. Risk metrics are the expected
+  number of losing legs, its standard deviation, the weakest leg and a variance label.
+- **Jackpot inputs.** Each leg is matched to an upcoming fixture or a league table, then blended 50/50 with
+  de-margined odds when you paste them. With odds alone the odds are used; with nothing, league-average priors.
+- **Cover allocation.** Double-chance and full covers are allocated **exactly** (dynamic programming over legs ×
+  doubles × triples) to maximise the probability that the whole ticket is correct. A Poisson-binomial
+  distribution gives P(≥ N, N−1, N−2, N−3 correct).
 
 "Fair odds" are simply `100 / pick probability`. They are not bookmaker prices. Use the value check
 in the match drawer to compare them with real odds.
@@ -272,6 +302,9 @@ makes it useful as a health check.
 | `GET /api/matches[?demo=1]` | `{ source: "live" \| "demo" \| "demo-fallback", reason?, generatedAt, matches[] }` |
 | `GET /api/standings?league=PL[&demo=1]` | League table. `400` for unsupported leagues, `502` if upstream fails. |
 | `GET /api/players[?demo=1]` | `{ source, reason?, generatedAt, statsAsOf?, providers[], players[] }`: per-fixture player projections. |
+| `GET /api/slips[?demo=1]` | `{ source, reason?, generatedAt, daily, weekly }`: frozen per UTC day / ISO week once built from live data. |
+| `GET /api/jackpots/slate?size=13[&demo=1]` | Weekend (Fri–Mon) slate of upcoming fixtures, topped up from the next 7 days. `size` 5–20. |
+| `POST /api/jackpots/analyze` | `{ operator?, fixtures: [{ home, away, odds?: [1, X, 2] }] (1–20), doubles?: 0–10, triples?: 0–5, demo? }`. Public, but same-origin only, rate-limited to 30/min per IP, 16 KB maximum, strict schema. |
 | `GET /api/history` | `{ configured, predictions[], stats }` |
 | `POST /api/history` 🔒 | Save a pick. `201` created, `409` already tracked. |
 | `PATCH /api/history` 🔒 | `{ id, result: "PENDING" \| "WON" \| "LOST" \| "VOID" }`. P/L is computed server-side. |
