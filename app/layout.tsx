@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
+import { headers } from "next/headers";
 import AppShell from "@/src/components/AppShell";
 import "./globals.css";
 
@@ -25,7 +26,10 @@ export const viewport: Viewport = {
   initialScale: 1,
 };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  // Reading request headers opts every page into dynamic rendering, which the per-request
+  // CSP nonce set in proxy.ts requires (static HTML can't carry a fresh nonce).
+  await headers();
   return (
     <html lang="en" className={`dark ${inter.variable}`}>
       <body className="min-h-screen bg-slate-950 font-sans text-slate-100 antialiased">
