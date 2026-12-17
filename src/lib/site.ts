@@ -10,6 +10,8 @@ export const OG_IMAGE = { url: "/og.png", width: 1200, height: 630, alt: "PitchE
 export const PUBLIC_ROUTES: Array<{ path: string; changeFrequency: "hourly" | "daily" | "weekly" | "monthly"; priority: number }> = [
   { path: "/", changeFrequency: "hourly", priority: 1 },
   { path: "/players", changeFrequency: "hourly", priority: 0.9 },
+  { path: "/betslips", changeFrequency: "daily", priority: 0.9 },
+  { path: "/jackpots", changeFrequency: "weekly", priority: 0.8 },
   { path: "/standings", changeFrequency: "daily", priority: 0.8 },
   { path: "/analytics", changeFrequency: "daily", priority: 0.7 },
   { path: "/history", changeFrequency: "daily", priority: 0.7 },

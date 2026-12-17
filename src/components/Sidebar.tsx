@@ -3,13 +3,15 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect } from "react";
-import { ChartColumn, History, LayoutDashboard, Settings, Table2, Users, X } from "lucide-react";
+import { ChartColumn, History, LayoutDashboard, Settings, Table2, Ticket, Trophy, Users, X } from "lucide-react";
 
 export const NAV_ITEMS = [
   { href: "/", label: "Fixtures", icon: LayoutDashboard },
   { href: "/standings", label: "Standings", icon: Table2 },
   { href: "/analytics", label: "Analytics", icon: ChartColumn },
   { href: "/players", label: "Player Props", icon: Users },
+  { href: "/betslips", label: "Betslips", icon: Ticket },
+  { href: "/jackpots", label: "Jackpot Analyzer", icon: Trophy },
   { href: "/history", label: "Track Record", icon: History },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;

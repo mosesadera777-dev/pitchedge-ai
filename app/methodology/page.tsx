@@ -49,6 +49,24 @@ export default function MethodologyPage() {
         </ul>
       </LegalSection>
 
+      <LegalSection title="Betslips">
+        <ul>
+          <li>Every fixture is priced across 1X2, double chance (1X / X2), draw no bet, over 1.5 and under 3.5 goals. Totals use a Poisson model on the match&apos;s expected goals.</li>
+          <li>Each fixture contributes at most one leg: its best market by probability, weighted by model confidence and data quality, with a minimum fair price (1.20 daily, 1.10 weekly) so slips aren&apos;t padded with near-certainties.</li>
+          <li>The <strong>Daily Top-5</strong> uses today&apos;s fixtures (UTC), topped up from the next 48 hours if needed. The <strong>Safe Weekly</strong> slip takes only legs that are at least 70% to not lose, favouring home favourites, double-chance cover and tight defences.</li>
+          <li>Combined probability is the chance that no leg loses, assuming independent matches. Slips are frozen for the UTC day and ISO week, so every visitor sees the same selections.</li>
+        </ul>
+      </LegalSection>
+
+      <LegalSection title="Jackpot analyzer">
+        <ul>
+          <li>Each leg gets 1X2 probabilities from the match model, de-margined bookmaker odds you paste, a 50/50 blend of both, or league-average priors when nothing else is known.</li>
+          <li><strong>ANCHOR</strong>: favourite ≥ 60% with solid data. <strong>DRAW WATCH</strong>: draw ≥ 29%, or evenly matched sides. <strong>UPSET ALERT</strong>: favourite under 55% with an underdog ≥ 27%, or model and market disagree.</li>
+          <li>Double-chance and full covers are allocated exactly (dynamic programming) to maximise the probability that the whole ticket is correct for your cover budget. The tool also shows the chance of N, N−1, N−2 and N−3 correct.</li>
+          <li>For independent matches the single most likely ticket is still the favourite in every leg — the analysis tells you where that line is fragile and what covering it costs.</li>
+        </ul>
+      </LegalSection>
+
       <LegalSection title="Track record">
         <p>
           Picks are tracked at a flat one-unit stake at the model&apos;s fair odds and settled after the match. The

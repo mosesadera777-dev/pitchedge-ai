@@ -1,5 +1,4 @@
 import "server-only";
-import { getCloudflareContext } from "@opennextjs/cloudflare";
 import {
   API_FOOTBALL_LEAGUES,
   createApiFootballClient,
@@ -8,41 +7,24 @@ import {
   type ApiFootballErrorKind,
 } from "./api-football";
 import { getDemoMatches } from "./demo-data";
-import { createLayeredCache, kvLayer, memoryLayer, workersCacheLayer, type KVLike, type LayeredCache } from "./edge-cache";
 import { getMatches } from "./matches-service";
 import { demoStatsByLeague, projectFixtures } from "./player-props";
+import { getSharedCache, resetSharedCache } from "./shared-cache";
 import type { FootballMatch, PlayersResponse } from "../types/football";
 
-/* ---------------- Cache & client wiring ---------------- */
+/* ---------------- Client wiring ---------------- */
 
-const memory = memoryLayer(300);
-let cache: LayeredCache | null = null;
 let client: { key: string | undefined; instance: ApiFootballClient } | null = null;
-
-function optionalKv(): KVLike | null {
-  try {
-    const env = getCloudflareContext().env as unknown as Record<string, unknown>;
-    return (env.PROPS_CACHE as KVLike | undefined) ?? null;
-  } catch {
-    return null; // not running on Workers
-  }
-}
-
-function getCache(): LayeredCache {
-  cache ??= createLayeredCache([memory, workersCacheLayer(), kvLayer(optionalKv())]);
-  return cache;
-}
 
 function getClient(): ApiFootballClient {
   const key = getApiFootballKey();
-  if (!client || client.key !== key) client = { key, instance: createApiFootballClient({ key, cache: getCache() }) };
+  if (!client || client.key !== key) client = { key, instance: createApiFootballClient({ key, cache: getSharedCache() }) };
   return client.instance;
 }
 
 /** Test helper. */
 export function resetPropsService() {
-  memory.clear();
-  cache = null;
+  resetSharedCache();
   client = null;
 }
 
