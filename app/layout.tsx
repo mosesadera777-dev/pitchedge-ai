@@ -2,22 +2,35 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { headers } from "next/headers";
 import AppShell from "@/src/components/AppShell";
+import { getSiteUrl, OG_IMAGE, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE } from "@/src/lib/site";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
 
-export const metadata: Metadata = {
-  title: { default: "PitchEdge AI · Football analytics", template: "%s · PitchEdge AI" },
-  description:
-    "Football match probabilities, confidence scores and key factors from a transparent statistical model — with a verifiable track record.",
-  applicationName: "PitchEdge AI",
-  manifest: "/manifest.json",
-  openGraph: {
-    title: "PitchEdge AI",
-    description: "Transparent football match probabilities and model track record.",
-    type: "website",
-  },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const siteUrl = await getSiteUrl();
+  const title = `${SITE_NAME} · ${SITE_TAGLINE}`;
+  return {
+    metadataBase: new URL(`${siteUrl}/`),
+    title: { default: title, template: `%s · ${SITE_NAME}` },
+    description: SITE_DESCRIPTION,
+    applicationName: SITE_NAME,
+    manifest: "/manifest.json",
+    keywords: ["football predictions", "match probabilities", "player props", "football analytics", "Premier League", "La Liga", "Bundesliga", "Serie A", "Ligue 1"],
+    robots: { index: true, follow: true },
+    formatDetection: { telephone: false, email: false, address: false },
+    openGraph: {
+      type: "website",
+      siteName: SITE_NAME,
+      locale: "en_GB",
+      title,
+      description: SITE_DESCRIPTION,
+      url: "/",
+      images: [OG_IMAGE],
+    },
+    twitter: { card: "summary_large_image", title, description: SITE_DESCRIPTION, images: [OG_IMAGE.url] },
+  };
+}
 
 export const viewport: Viewport = {
   themeColor: "#020617",

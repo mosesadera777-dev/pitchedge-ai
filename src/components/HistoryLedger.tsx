@@ -2,12 +2,13 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Database, History, LoaderCircle, Lock, Trash2, Undo2 } from "lucide-react";
+import { Database, History, LoaderCircle, Trash2, Undo2 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ApiError, HISTORY_KEY, fetchJson, useHistory, useSession } from "../hooks/use-api";
 import { formatUnits } from "../lib/format";
 import type { PredictionResult, SavedPrediction } from "../types/football";
 import StatsCard from "./StatsCard";
+import ReadOnlyBadge from "./ui/ReadOnlyBadge";
 import { TableSkeleton } from "./ui/Skeleton";
 import { EmptyState, ErrorState } from "./ui/States";
 
@@ -18,7 +19,17 @@ const RESULT_STYLE: Record<PredictionResult, string> = {
   VOID: "bg-slate-500/15 text-slate-400",
 };
 
-function SetupGuide() {
+function SetupGuide({ isAdmin }: { isAdmin: boolean }) {
+  if (!isAdmin) {
+    return (
+      <EmptyState
+        icon={<History size={20} />}
+        title="Track record coming soon"
+        description="The public ledger of tracked picks isn't enabled on this site yet. Fixtures, standings, analytics and player props are fully available."
+        action={<Link href="/" className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">Browse fixtures</Link>}
+      />
+    );
+  }
   return (
     <EmptyState
       icon={<Database size={20} />}
@@ -107,8 +118,8 @@ export default function HistoryLedger() {
       </div>
     );
   }
-  if (error && !data) return <ErrorState message={error.message} onRetry={() => void mutate()} />;
-  if (!data?.configured) return <SetupGuide />;
+  if (error && !data) return <ErrorState message="The track record could not be loaded. Please try again." onRetry={() => void mutate()} />;
+  if (!data?.configured) return <SetupGuide isAdmin={canEdit} />;
 
   const { predictions, stats } = data;
 
@@ -172,11 +183,9 @@ export default function HistoryLedger() {
           <h2 className="text-sm font-semibold text-white">Tracked picks</h2>
           <p className="text-[11px] text-slate-500">Settle each pick after full time to keep the hit rate honest.</p>
           {!canEdit && !session.isLoading && (
-            <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-slate-400">
-              <Lock size={12} />
-              <Link href="/login?next=/history" className="text-emerald-300 hover:underline">Sign in</Link>
-              to settle or remove picks.
-            </p>
+            <div className="mt-2">
+              <ReadOnlyBadge next="/history" action="settle or remove picks" />
+            </div>
           )}
           {actionError && <p role="alert" className="mt-2 text-xs text-rose-300">{actionError}</p>}
         </div>
@@ -186,7 +195,11 @@ export default function HistoryLedger() {
             <EmptyState
               icon={<History size={20} />}
               title="No tracked picks yet"
-              description="Sign in, open any fixture and choose “Track this pick” to start building a verifiable record."
+              description={
+                canEdit
+                  ? "Open any fixture and choose “Track this pick” to start building a verifiable record."
+                  : "No picks have been published yet. Check back after the next round of fixtures."
+              }
               action={<Link href="/" className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">Browse fixtures</Link>}
             />
           </div>

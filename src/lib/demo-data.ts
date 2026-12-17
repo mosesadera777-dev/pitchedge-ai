@@ -1,6 +1,6 @@
 import { predictMatch, strengthFromStanding } from "./prediction";
 import { leagueName } from "./leagues";
-import type { FootballMatch, FormResult, PlayerProp, StandingRow } from "../types/football";
+import type { FootballMatch, FormResult, StandingRow } from "../types/football";
 
 /**
  * Deterministic demo dataset used when no FOOTBALL_DATA_API_KEY is configured.
@@ -106,8 +106,6 @@ interface DemoFixture {
   referee: string;
   refereeAvgCards: number;
   tacticalEdge: string;
-  likelyScorers?: PlayerProp[];
-  likelyCarded?: PlayerProp[];
 }
 
 const DEMO_FIXTURES: DemoFixture[] = [
@@ -115,24 +113,11 @@ const DEMO_FIXTURES: DemoFixture[] = [
     league: "PL", home: "Man City", away: "Brentford", dayOffset: 0, hourUtc: 17,
     referee: "M. Oliver", refereeAvgCards: 3.4,
     tacticalEdge: "City average 70%+ possession at home against low-block defences.",
-    likelyScorers: [
-      { name: "Erling Haaland", team: "MCI", probability: 58, reason: "Penalty taker, highest shot volume in squad" },
-      { name: "Phil Foden", team: "MCI", probability: 31, reason: "Frequent shots from central half-spaces" },
-    ],
-    likelyCarded: [
-      { name: "Christian Nørgaard", team: "BRE", probability: 34, reason: "Defends central transitions, high foul rate" },
-    ],
   },
   {
     league: "PD", home: "Real Sociedad", away: "Villarreal", dayOffset: 0, hourUtc: 20,
     referee: "J. Gil Manzano", refereeAvgCards: 5.2,
     tacticalEdge: "Sociedad's press forces turnovers high; Villarreal concede most from transitions.",
-    likelyScorers: [
-      { name: "Mikel Oyarzabal", team: "RSO", probability: 36, reason: "Primary penalty taker" },
-    ],
-    likelyCarded: [
-      { name: "Dani Parejo", team: "VIL", probability: 38, reason: "High-card referee and heavy midfield press" },
-    ],
   },
   {
     league: "SA", home: "Napoli", away: "Udinese", dayOffset: 1, hourUtc: 17,
@@ -207,8 +192,6 @@ export function getDemoMatches(now: Date = new Date()): FootballMatch[] {
       awayStrength,
       refereeName: f.referee,
       refereeAvgCards: f.refereeAvgCards,
-      likelyScorers: f.likelyScorers ?? [],
-      likelyCarded: f.likelyCarded ?? [],
       tacticalEdge: f.tacticalEdge,
     } satisfies FootballMatch;
   }).sort((a, b) => a.kickoff.localeCompare(b.kickoff));

@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { Calculator, Minus, TrendingUp, X } from "lucide-react";
+import { usePlayers } from "../hooks/use-api";
 import { useBankroll } from "../hooks/use-preferences";
 import { calculateExpectedValue, calculateKellyUnits } from "../lib/analytics";
 import { CATEGORY_META } from "../lib/categories";
@@ -13,6 +14,41 @@ import SavePickButton from "./SavePickButton";
 import { InlineDisclaimer } from "./ui/Disclaimer";
 
 const TRACKED_STAKE_UNITS = 1;
+
+/** Top projected scorers and card candidates for this fixture, from /api/players. */
+function MatchPlayerProps({ match }: { match: FootballMatch }) {
+  const { data } = usePlayers();
+  const players = (data?.players ?? []).filter((p) => p.matchId === match.id);
+  if (players.length === 0) return null;
+  const scorers = [...players].sort((a, b) => b.anytimeGoal - a.anytimeGoal).slice(0, 3);
+  const carded = [...players].sort((a, b) => b.card - a.card).slice(0, 2);
+  const rows = [
+    ...scorers.map((p) => ({ p, kind: "Goal" as const, value: p.anytimeGoal })),
+    ...carded.map((p) => ({ p, kind: "Card" as const, value: p.card })),
+  ];
+  return (
+    <Section title="Player props">
+      <div className="grid gap-2 sm:grid-cols-2">
+        {rows.map(({ p, kind, value }) => (
+          <div key={`${kind}-${p.key}`} className="rounded-lg bg-slate-900/60 px-3 py-2 text-xs">
+            <div className="flex justify-between gap-2 font-medium text-slate-100">
+              <span className="truncate">{p.name} <span className="text-slate-500">({p.teamCode})</span></span>
+              <span className={`shrink-0 tabular-nums ${kind === "Goal" ? "text-emerald-300" : "text-amber-300"}`}>
+                {kind} {value}%
+              </span>
+            </div>
+            <p className="mt-0.5 text-[11px] text-slate-400">
+              {p.position} · ~{p.expectedMinutes} min · {p.shotsOnTargetExpected.toFixed(1)} SoT exp.
+            </p>
+          </div>
+        ))}
+      </div>
+      {data?.source !== "live" && (
+        <p className="text-[11px] text-slate-500">Demo squads — synthetic role players, not real names.</p>
+      )}
+    </Section>
+  );
+}
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
@@ -247,24 +283,7 @@ export default function MatchDetail({ match, onClose }: { match: FootballMatch; 
             </Section>
           )}
 
-          {(match.likelyScorers.length > 0 || match.likelyCarded.length > 0) && (
-            <Section title="Player props">
-              <div className="grid gap-2 sm:grid-cols-2">
-                {[...match.likelyScorers.map((p) => ({ ...p, kind: "Goal" as const })),
-                  ...match.likelyCarded.map((p) => ({ ...p, kind: "Card" as const }))].map((p) => (
-                  <div key={`${p.kind}-${p.name}`} className="rounded-lg bg-slate-900/60 px-3 py-2 text-xs">
-                    <div className="flex justify-between font-medium text-slate-100">
-                      <span>{p.name} <span className="text-slate-500">({p.team})</span></span>
-                      <span className={p.kind === "Goal" ? "text-emerald-300" : "text-amber-300"}>
-                        {p.kind} {p.probability}%
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-[11px] text-slate-400">{p.reason}</p>
-                  </div>
-                ))}
-              </div>
-            </Section>
-          )}
+          <MatchPlayerProps match={match} />
 
           <Section title="Match officials">
             <p className="text-xs text-slate-300">

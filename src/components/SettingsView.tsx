@@ -50,6 +50,7 @@ export default function SettingsView() {
         ) : (
           <ul className="space-y-2">
             <StatusRow label="football-data.org" ok={health.services.footballData} okText="API key configured" offText="Not configured — demo data" />
+            <StatusRow label="API-Football (player props)" ok={Boolean(health.services.apiFootball)} okText="API key configured" offText="Not configured — demo props" />
             <StatusRow label="Postgres (track record)" ok={health.services.database} okText="DATABASE_URL configured" offText="Not configured — tracking disabled" />
             <li className="flex justify-between px-3 pt-1 text-[11px] text-slate-500">
               <span>Model version {health.modelVersion}</span>

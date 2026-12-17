@@ -20,10 +20,13 @@ the model's real hit rate is always visible.
 | **Fixtures dashboard** | Upcoming 7-day fixtures grouped by local day, with search, league, date and signal-tier filters. |
 | **Prediction breakdown** | Probability split, model pick, confidence, expected goals, fair odds, key factors, form and season trends side by side. |
 | **Value check** | Enter a bookmaker's odds to see expected value and a quarter-Kelly stake against your bankroll. |
+| **Player props** | Anytime goalscorer, 1+ shot on target, assist and card probabilities with expected minutes and season form for every upcoming fixture — live from API-Football when `API_FOOTBALL_KEY` is set. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
 | **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles. |
 | **Track record** | Save picks to Postgres, settle them as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
 | **Admin auth** | Public read-only site; a password-protected admin session unlocks saving, settling and deleting picks. |
+| **SEO & sharing** | Per-page titles and descriptions, canonical URLs, OpenGraph / Twitter cards with a 1200×630 image, `robots.txt` and `sitemap.xml`. |
+| **Trust pages** | Methodology, Privacy Policy and Terms of Use, linked from the footer next to the responsible-gambling disclaimer. |
 | **Demo mode** | Works out of the box with no API keys: a deterministic sample dataset runs through the same model. |
 | **Resilience** | Upstream timeouts, rate limits and outages fall back gracefully, with clear UI states. |
 
@@ -36,7 +39,7 @@ dialogs and reduced-motion support.
 - **Tailwind CSS v4** · **lucide-react** icons · **Recharts** charts
 - **SWR** for client-side data fetching, caching and revalidation
 - **Neon serverless Postgres** for the track record
-- **football-data.org v4** for fixtures and standings
+- **football-data.org v4** for fixtures and standings · **API-Football v3** (optional) for player statistics
 - **jose** + Web Crypto for signed admin sessions (runs natively on Workers)
 - **Cloudflare Workers** via **@opennextjs/cloudflare** (also runs on Vercel / any Node host)
 - **Vitest** for unit tests · **ESLint** (`eslint-config-next`) · GitHub Actions CI
@@ -46,17 +49,24 @@ dialogs and reduced-motion support.
 ```
 app/
   page.tsx, standings/, analytics/, players/, history/, settings/   ← routes (thin server components)
+  methodology/, privacy/, terms/   ← trust pages · robots.ts, sitemap.ts ← SEO
   api/
     matches/route.ts     GET  fixtures + predictions (live → demo fallback), CDN-cached
     standings/route.ts   GET  ?league=PL|PD|BL1|SA|FL1 (whitelisted), CDN-cached
     history/route.ts     GET (public) · POST / PATCH / DELETE (admin only, validated, no-store)
     auth/login|logout|session   admin session cookie (rate-limited, CSRF-checked)
+    players/route.ts     GET  player prop projections (live → demo fallback), CDN-cached
     health/route.ts      GET  which services are configured (booleans only)
 src/
   lib/
     prediction.ts        rating model → probabilities, confidence, pick, key factors (pure, tested)
     football-data.ts     typed API client: timeouts, error mapping, fetch-level revalidation (server-only)
     matches-service.ts   joins fixtures + tables → predictions; demo fallback (server-only)
+    api-football.ts      API-Football client: quota guard, per-minute budget, negative caching
+    edge-cache.ts        layered cache: memory → Cloudflare Cache API → optional KV, stale-if-error
+    player-props.ts      per-90 shrinkage + Poisson projections, team-name matching (pure, tested)
+    props-service.ts     joins fixtures + player stats → projections; demo fallback (server-only)
+    site.ts              canonical URL + per-page metadata (OpenGraph, Twitter)
     track-record.ts      validation, P/L, hit-rate/ROI aggregation (pure, tested)
     demo-data.ts         seeded sample tables + fixtures
     db.ts                Neon client + schema-missing detection (server-only)
@@ -90,6 +100,21 @@ viewer's own timezone.
 6. **Pick and tier:** a clear favourite (≥ 62%) gets a straight win pick; otherwise a win-or-draw (double
    chance) pick. Each fixture is tiered *Strong signal*, *Lean*, *Volatile* or *No edge*.
 
+### Player props
+
+For each player in an upcoming fixture (season stats from API-Football's top scorers, top assists and top
+cards leaderboards):
+
+1. **Per-90 rates** for goals, assists, shots on target and cards are shrunk toward positional baselines
+   worth four full matches: `(events + prior × 4) / (90s played + 4)`.
+2. **Expected minutes** = average minutes per appearance × (0.80 + 0.15 × start share).
+3. **Fixture scaling:** attacking rates × (team's expected goals in this match ÷ its season goals per game),
+   clamped to 0.6–1.5; card rates × (referee's cards per match ÷ 4.2) when the referee is known.
+4. **Probabilities** use a Poisson model, P(≥ 1) = 1 − e^(−λ), capped at 80% (95% for shots on target).
+   Regular penalty takers get a small goal-rate boost.
+
+Lineups and injuries are not known in advance, so every projection assumes the player is available.
+
 "Fair odds" are simply `100 / pick probability`. They are not bookmaker prices. Use the value check
 in the match drawer to compare them with real odds.
 
@@ -115,10 +140,15 @@ Open http://localhost:3000.
 | `DATABASE_URL` | No | Postgres connection string (Neon recommended) for the track record. |
 | `ADMIN_PASSWORD` | For writes | Password for the admin sign-in at `/login`. Use a long random value. |
 | `JWT_SECRET` | For writes | Signs session cookies. **At least 32 characters**; generate with `openssl rand -base64 48`. Rotating it signs everyone out. |
+| `API_FOOTBALL_KEY` | No | Live player props from [API-Football](https://www.api-football.com) (`v3.football.api-sports.io`). Free key: https://dashboard.api-football.com/register (100 requests/day). |
+| `API_FOOTBALL_SEASON` | No | Force the season (start year, e.g. `2024`). Defaults to the current season. |
+| `SITE_URL` | Recommended | Public URL, e.g. `https://pitchedge.example.com`, used for canonical links, OpenGraph, `sitemap.xml` and `robots.txt`. Falls back to the request's Host header. |
+| `CONTACT_EMAIL` | No | Contact address shown on the Privacy Policy and Terms pages. |
 | `ALLOWED_ORIGINS` | No | Extra comma-separated origins allowed to make state-changing requests (e.g. a custom domain behind a proxy). |
 
-Without `FOOTBALL_DATA_API_KEY` the app serves demo data. Without `DATABASE_URL` the Track Record page
-shows setup instructions. Without `ADMIN_PASSWORD` + `JWT_SECRET`, **all writes are disabled (fail closed)**
+Without `FOOTBALL_DATA_API_KEY` the app serves demo data. Without `API_FOOTBALL_KEY` the Player Props page shows
+clearly-labelled demo projections (synthetic role players such as "MCI Striker", never real names). Without `DATABASE_URL` the Track Record page
+shows setup instructions to the admin, and a "coming soon" notice to visitors. Without `ADMIN_PASSWORD` + `JWT_SECRET`, **all writes are disabled (fail closed)**
 and the site is read-only. `.env*` and `.dev.vars*` files are git-ignored; only the `*.example` templates are tracked.
 
 ### Database setup (track record)
@@ -185,7 +215,9 @@ in `wrangler.jsonc`: `compatibility_date: 2024-12-30`, the `nodejs_compat`, `glo
    npx wrangler secret put JWT_SECRET            # e.g. output of: openssl rand -base64 48
    npx wrangler secret put DATABASE_URL          # optional
    npx wrangler secret put FOOTBALL_DATA_API_KEY # optional
+   npx wrangler secret put API_FOOTBALL_KEY      # optional: live player props
    ```
+   `SITE_URL` is not a secret: add it under `"vars"` in `wrangler.jsonc` or as a plain-text variable in the dashboard.
    You can also add them in the dashboard under **Workers & Pages → pitchedge-ai → Settings → Variables and Secrets**, as type *Secret*.
 3. **Create the database schema** (once): run `db/schema.sql` against `DATABASE_URL` (see above).
 4. **Deploy:**
@@ -201,6 +233,20 @@ runs the real Workers runtime (`workerd`) at http://localhost:8787.
 - Everything server-side uses Web-standard APIs: `fetch`, Web Crypto and `jose` for auth, and Neon's HTTP driver (`@neondatabase/serverless`). There are no Node-only modules on the request path.
 - football-data.org responses are cached in-process per isolate (Next's fetch cache isn't persisted on Workers without an R2 incremental cache), which keeps traffic within the free-tier limit. For persistent caching, see [OpenNext caching](https://opennext.js.org/cloudflare/caching).
 - Next 16 runs `proxy.ts` (used only for the CSP nonce) on the Node runtime. OpenNext marks Node middleware on Workers as **experimental**. It was verified working in `workerd`, but if a future upgrade breaks it, delete `proxy.ts`, remove `await headers()` from `app/layout.tsx`, and set a static CSP in `next.config.ts` instead.
+- **API-Football quota (100 requests/day on the free plan).** Player stats are cached for 12 hours and served
+  stale for up to 3 days if the provider fails. Each refresh costs at most 3 requests per league. The client
+  tracks `x-ratelimit-requests-remaining` and stops calling when 10 or fewer requests remain until UTC midnight.
+  It also spends at most 8 requests a minute per isolate, and backs off after plan or key errors (1–6 h) so a
+  misconfiguration can't drain the quota. Caches are layered: in-memory, then the Cloudflare Cache API (per
+  location, not available on `*.workers.dev`), then an **optional KV namespace** that is shared worldwide. For global
+  traffic, enable KV so the quota is spent once per 12 hours rather than once per location:
+  ```bash
+  npx wrangler kv namespace create PROPS_CACHE
+  ```
+  Then add `"kv_namespaces": [{ "binding": "PROPS_CACHE", "id": "<id>" }]` to `wrangler.jsonc` (a commented example is
+  included). If the quota or the provider is unavailable, the page falls back to cached or demo data and never errors.
+- **Season coverage:** some API-Football free plans only include past seasons. If so, the props page explains
+  this and shows demo data. Set `API_FOOTBALL_SEASON` to a covered season or upgrade the plan.
 - The bundle is about 1.5 MB gzipped, within the Workers free-plan limit of 3 MB.
 
 ### Vercel
@@ -225,6 +271,7 @@ makes it useful as a health check.
 | --- | --- |
 | `GET /api/matches[?demo=1]` | `{ source: "live" \| "demo" \| "demo-fallback", reason?, generatedAt, matches[] }` |
 | `GET /api/standings?league=PL[&demo=1]` | League table. `400` for unsupported leagues, `502` if upstream fails. |
+| `GET /api/players[?demo=1]` | `{ source, reason?, generatedAt, statsAsOf?, providers[], players[] }`: per-fixture player projections. |
 | `GET /api/history` | `{ configured, predictions[], stats }` |
 | `POST /api/history` 🔒 | Save a pick. `201` created, `409` already tracked. |
 | `PATCH /api/history` 🔒 | `{ id, result: "PENDING" \| "WON" \| "LOST" \| "VOID" }`. P/L is computed server-side. |
@@ -243,7 +290,8 @@ Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong co
 - **Single admin.** Auth is one shared admin password, which suits a personal deployment. Multi-user accounts
   would need a user table or an identity provider (e.g. Cloudflare Access, Auth.js).
 - **Manual settlement.** Picks are settled by hand. Auto-settling from final scores is a natural next step.
-- **Player props** are demo-only, because the football-data.org free tier has no player statistics.
+- **Player props** use season-level leaderboards (about 20 players per board per league), so squad players outside
+  the leaders aren't projected. They also don't know lineups or injuries.
 - The model uses season aggregates only: no injuries, lineups or market odds. Treat outputs accordingly.
 
 ## License

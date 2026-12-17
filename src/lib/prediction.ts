@@ -113,11 +113,19 @@ export function outcomeProbabilities(
   return { home: h, draw: d, away: a };
 }
 
-export function expectedTotalGoals(home?: TeamStrength, away?: TeamStrength): number {
-  if (!home || !away) return 2.6;
+/** Expected goals for each side: attack vs opposing defence, with a home-advantage split. */
+export function expectedTeamGoals(home?: TeamStrength, away?: TeamStrength): { home: number; away: number } {
+  if (!home || !away) return { home: 1.45, away: 1.15 };
   const homeXg = ((home.gfPerGame + away.gaPerGame) / 2) * 1.1;
   const awayXg = ((away.gfPerGame + home.gaPerGame) / 2) * 0.9;
-  const total = homeXg + awayXg;
+  if (!Number.isFinite(homeXg) || !Number.isFinite(awayXg)) return { home: 1.45, away: 1.15 };
+  return { home: Math.max(0.2, homeXg), away: Math.max(0.2, awayXg) };
+}
+
+export function expectedTotalGoals(home?: TeamStrength, away?: TeamStrength): number {
+  if (!home || !away) return 2.6;
+  const xg = expectedTeamGoals(home, away);
+  const total = xg.home + xg.away;
   if (!Number.isFinite(total) || total <= 0) return LEAGUE_AVG_GOALS_PER_TEAM * 2;
   return Number(clamp(total, 1.2, 4.5).toFixed(1));
 }
