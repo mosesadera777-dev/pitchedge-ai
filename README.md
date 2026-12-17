@@ -23,6 +23,7 @@ the model's real hit rate is always visible.
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
 | **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles. |
 | **Track record** | Save picks to Postgres, settle them as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
+| **Admin auth** | Public read-only site; a password-protected admin session unlocks saving, settling and deleting picks. |
 | **Demo mode** | Works out of the box with no API keys: a deterministic sample dataset runs through the same model. |
 | **Resilience** | Upstream timeouts, rate limits and outages fall back gracefully, with clear UI states. |
 
@@ -31,11 +32,13 @@ dialogs and reduced-motion support.
 
 ## Tech stack
 
-- **Next.js 16** (App Router, Route Handlers, Turbopack) · **React 19** · **TypeScript** (strict)
+- **Next.js 16** (App Router, Route Handlers, Proxy, Turbopack) · **React 19** · **TypeScript** (strict)
 - **Tailwind CSS v4** · **lucide-react** icons · **Recharts** charts
 - **SWR** for client-side data fetching, caching and revalidation
 - **Neon serverless Postgres** for the track record
 - **football-data.org v4** for fixtures and standings
+- **jose** + Web Crypto for signed admin sessions (runs natively on Workers)
+- **Cloudflare Workers** via **@opennextjs/cloudflare** (also runs on Vercel / any Node host)
 - **Vitest** for unit tests · **ESLint** (`eslint-config-next`) · GitHub Actions CI
 
 ## Architecture
@@ -46,7 +49,8 @@ app/
   api/
     matches/route.ts     GET  fixtures + predictions (live → demo fallback), CDN-cached
     standings/route.ts   GET  ?league=PL|PD|BL1|SA|FL1 (whitelisted), CDN-cached
-    history/route.ts     GET / POST / PATCH / DELETE track record (validated, no-store)
+    history/route.ts     GET (public) · POST / PATCH / DELETE (admin only, validated, no-store)
+    auth/login|logout|session   admin session cookie (rate-limited, CSRF-checked)
     health/route.ts      GET  which services are configured (booleans only)
 src/
   lib/
@@ -56,6 +60,13 @@ src/
     track-record.ts      validation, P/L, hit-rate/ROI aggregation (pure, tested)
     demo-data.ts         seeded sample tables + fixtures
     db.ts                Neon client + schema-missing detection (server-only)
+    auth.ts              JWT sessions (jose/HS256), constant-time password check
+    security.ts          CSRF origin check, size-limited JSON body reader, safe errors
+    write-guard.ts       auth → CSRF → session → rate limit, applied to every write
+    rate-limit.ts        Workers Rate Limiting bindings, in-memory fallback
+    csp.ts               nonce-based Content-Security-Policy builder
+proxy.ts                 per-request CSP nonce (Next 16 Proxy, formerly middleware)
+wrangler.jsonc · open-next.config.ts   Cloudflare Workers deployment
   hooks/                 SWR data hooks, localStorage preferences (hydration-safe)
   components/            Dashboard, MatchCard, MatchDetail, StandingsTable, HistoryLedger, …
 db/schema.sql            idempotent schema / migration
@@ -102,9 +113,13 @@ Open http://localhost:3000.
 | --- | --- | --- |
 | `FOOTBALL_DATA_API_KEY` | No | Live fixtures and standings. Free key: https://www.football-data.org/client/register |
 | `DATABASE_URL` | No | Postgres connection string (Neon recommended) for the track record. |
+| `ADMIN_PASSWORD` | For writes | Password for the admin sign-in at `/login`. Use a long random value. |
+| `JWT_SECRET` | For writes | Signs session cookies. **At least 32 characters**; generate with `openssl rand -base64 48`. Rotating it signs everyone out. |
+| `ALLOWED_ORIGINS` | No | Extra comma-separated origins allowed to make state-changing requests (e.g. a custom domain behind a proxy). |
 
 Without `FOOTBALL_DATA_API_KEY` the app serves demo data. Without `DATABASE_URL` the Track Record page
-shows setup instructions and saving is disabled. `.env*` files are git-ignored; only `.env.example` is tracked.
+shows setup instructions. Without `ADMIN_PASSWORD` + `JWT_SECRET`, **all writes are disabled (fail closed)**
+and the site is read-only. `.env*` and `.dev.vars*` files are git-ignored; only the `*.example` templates are tracked.
 
 ### Database setup (track record)
 
@@ -118,6 +133,24 @@ shows setup instructions and saving is disabled. `.env*` files are git-ignored; 
    You can also paste `db/schema.sql` into the Neon SQL editor. If you're upgrading from v0.1, this adds the
    `match_id`, `kickoff` and `settled_at` columns plus a unique index that prevents duplicate saves.
 
+## Security
+
+| Control | Implementation |
+| --- | --- |
+| **Admin sessions** | `POST /api/auth/login` checks `ADMIN_PASSWORD` with a constant-time comparison (SHA-256 both sides, XOR compare) and issues a 12-hour HS256 JWT (`jose`) in a `pe_session` cookie: `HttpOnly; Secure; SameSite=Lax; Path=/`. |
+| **Authorization** | Every `POST`/`PATCH`/`DELETE` on `/api/history` runs `guardWrite`: auth configured → same-origin → valid session → rate limit, *before* the body is read or the DB is touched. Read-only pages and `GET` endpoints stay public. Write buttons are hidden or locked for signed-out visitors. |
+| **CSRF** | State-changing routes require an `Origin` header that matches the site (or `Sec-Fetch-Site: same-origin`), on top of `SameSite=Lax` cookies. Requests with no provenance are rejected. |
+| **Input hardening** | `Content-Type: application/json` enforced (415); body size capped while streaming (413: 1 KB login, 4 KB create, 512 B settle, no body on delete); strict schemas that reject unknown keys and wrong types (400); ids are bounded positive integers. |
+| **Rate limiting** | Login: 5/min per IP. Writes: 30/min per IP. Uses Cloudflare's native Rate Limiting bindings on Workers, with an in-memory fallback (best-effort, per instance) elsewhere. Returns `429` + `Retry-After`. |
+| **Error hygiene** | Database and upstream errors are logged server-side only; clients get generic messages, never SQL, connection strings or stack traces. |
+| **Headers** | Pages: nonce-based `Content-Security-Policy` (`script-src 'self' 'nonce-…' 'strict-dynamic'`, `object-src 'none'`, `frame-ancestors 'none'`, …). APIs: `default-src 'none'`. Everywhere: `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, HSTS, `Cross-Origin-Opener-Policy`. |
+| **Open redirects** | The `/login?next=` target must be a same-site relative path. |
+
+Notes:
+- The CSP nonce needs per-request rendering, so all pages are dynamic. They're thin shells (data comes from SWR), so this is cheap.
+- `style-src` allows `'unsafe-inline'` because React style attributes and the chart library need it. Inline styles cannot execute script.
+- The in-memory rate limiter is per instance. On Workers the native bindings are shared per Cloudflare location. For stricter global limits, add a Cloudflare WAF rate-limiting rule on `/api/auth/login`.
+
 ## Scripts
 
 | Command | Description |
@@ -128,15 +161,53 @@ shows setup instructions and saving is disabled. `.env*` files are git-ignored; 
 | `npm run lint` | ESLint |
 | `npm run typecheck` | TypeScript (`tsc --noEmit`) |
 | `npm test` | Vitest unit tests |
-| `npm run check` | All of the above: what CI runs |
+| `npm run check` | Lint, typecheck, tests and `next build` |
+| `npm run build:cf` | Build the Cloudflare Workers bundle into `.open-next/` |
+| `npm run preview:cf` | Build, then run the worker locally in `workerd` (reads `.dev.vars`) |
+| `npm run deploy:cf` | Build and deploy to Cloudflare Workers |
+| `npm run cf-typegen` | Generate `cloudflare-env.d.ts` types for bindings |
 
 ## Deployment
 
-### Vercel (recommended)
+### Cloudflare Workers (recommended)
 
-1. Push the repo to GitHub and import it at [vercel.com/new](https://vercel.com/new).
-2. Add `FOOTBALL_DATA_API_KEY` and `DATABASE_URL` under **Settings → Environment Variables**.
-3. Deploy. `CDN-Cache-Control` headers are honoured automatically.
+The app deploys to Workers through [`@opennextjs/cloudflare`](https://opennext.js.org/cloudflare). The worker config is
+in `wrangler.jsonc`: `compatibility_date: 2024-12-30`, the `nodejs_compat`, `global_fetch_strictly_public` and
+`no_handle_cross_request_promise_resolution` flags, the `ASSETS` binding, and two native rate-limiter bindings.
+
+1. **Log in to Cloudflare** (once):
+   ```bash
+   npx wrangler login
+   ```
+2. **Set the secrets.** Each command prompts for the value, so nothing lands in your shell history or in git:
+   ```bash
+   npx wrangler secret put ADMIN_PASSWORD
+   npx wrangler secret put JWT_SECRET            # e.g. output of: openssl rand -base64 48
+   npx wrangler secret put DATABASE_URL          # optional
+   npx wrangler secret put FOOTBALL_DATA_API_KEY # optional
+   ```
+   You can also add them in the dashboard under **Workers & Pages → pitchedge-ai → Settings → Variables and Secrets**, as type *Secret*.
+3. **Create the database schema** (once): run `db/schema.sql` against `DATABASE_URL` (see above).
+4. **Deploy:**
+   ```bash
+   npm run deploy:cf
+   ```
+   This prints your `*.workers.dev` URL. Add a custom domain under the Worker's **Settings → Domains & Routes**.
+
+**Local Workers preview:** copy `.dev.vars.example` to `.dev.vars`, fill it in, then run `npm run preview:cf`. This
+runs the real Workers runtime (`workerd`) at http://localhost:8787.
+
+**Runtime notes:**
+- Everything server-side uses Web-standard APIs: `fetch`, Web Crypto and `jose` for auth, and Neon's HTTP driver (`@neondatabase/serverless`). There are no Node-only modules on the request path.
+- football-data.org responses are cached in-process per isolate (Next's fetch cache isn't persisted on Workers without an R2 incremental cache), which keeps traffic within the free-tier limit. For persistent caching, see [OpenNext caching](https://opennext.js.org/cloudflare/caching).
+- Next 16 runs `proxy.ts` (used only for the CSP nonce) on the Node runtime. OpenNext marks Node middleware on Workers as **experimental**. It was verified working in `workerd`, but if a future upgrade breaks it, delete `proxy.ts`, remove `await headers()` from `app/layout.tsx`, and set a static CSP in `next.config.ts` instead.
+- The bundle is about 1.5 MB gzipped, within the Workers free-plan limit of 3 MB.
+
+### Vercel
+
+1. Import the repo at [vercel.com/new](https://vercel.com/new).
+2. Add the same environment variables under **Settings → Environment Variables**.
+3. Deploy.
 
 ### Any Node host
 
@@ -145,8 +216,8 @@ npm ci && npm run build
 PORT=3000 npm start
 ```
 
-Set the same environment variables on the host. `GET /api/health` reports which services are configured,
-which makes it useful as a health check.
+Set the same environment variables on the host. `GET /api/health` reports which services are configured, which
+makes it useful as a health check.
 
 ## API reference
 
@@ -155,15 +226,22 @@ which makes it useful as a health check.
 | `GET /api/matches[?demo=1]` | `{ source: "live" \| "demo" \| "demo-fallback", reason?, generatedAt, matches[] }` |
 | `GET /api/standings?league=PL[&demo=1]` | League table. `400` for unsupported leagues, `502` if upstream fails. |
 | `GET /api/history` | `{ configured, predictions[], stats }` |
-| `POST /api/history` | Save a pick (validated). `201` created, `409` already tracked, `503` DB not configured. |
-| `PATCH /api/history` | `{ id, result: "PENDING" \| "WON" \| "LOST" \| "VOID" }`. P/L is computed server-side. |
-| `DELETE /api/history?id=` | Remove a pick. |
+| `POST /api/history` 🔒 | Save a pick. `201` created, `409` already tracked. |
+| `PATCH /api/history` 🔒 | `{ id, result: "PENDING" \| "WON" \| "LOST" \| "VOID" }`. P/L is computed server-side. |
+| `DELETE /api/history?id=` 🔒 | Remove a pick. |
+| `POST /api/auth/login` | `{ password }` → sets the session cookie. `401` wrong password, `429` rate-limited. |
+| `POST /api/auth/logout` | Clears the session cookie. |
+| `GET /api/auth/session` | `{ authenticated, authConfigured }` |
 | `GET /api/health` | Service configuration and model version. |
+
+🔒 = admin session required. Write requests must be same-origin, `application/json`, and within the size limits.
+Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong content type, `429` rate-limited,
+`503` auth or DB not configured.
 
 ## Known limitations and roadmap
 
-- **No authentication.** The track record is a single shared ledger, so anyone who can reach the deployment
-  can add or settle picks. Add auth (e.g. Auth.js or Clerk) before exposing a public instance with a database.
+- **Single admin.** Auth is one shared admin password, which suits a personal deployment. Multi-user accounts
+  would need a user table or an identity provider (e.g. Cloudflare Access, Auth.js).
 - **Manual settlement.** Picks are settled by hand. Auto-settling from final scores is a natural next step.
 - **Player props** are demo-only, because the football-data.org free tier has no player statistics.
 - The model uses season aggregates only: no injuries, lineups or market odds. Treat outputs accordingly.
