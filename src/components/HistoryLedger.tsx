@@ -2,9 +2,9 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { Database, History, LoaderCircle, Trash2, Undo2 } from "lucide-react";
+import { Database, History, LoaderCircle, Lock, Trash2, Undo2 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { HISTORY_KEY, fetchJson, useHistory } from "../hooks/use-api";
+import { ApiError, HISTORY_KEY, fetchJson, useHistory, useSession } from "../hooks/use-api";
 import { formatUnits } from "../lib/format";
 import type { PredictionResult, SavedPrediction } from "../types/football";
 import StatsCard from "./StatsCard";
@@ -64,6 +64,8 @@ function RowActions({ row, busy, onSettle, onDelete }: {
 
 export default function HistoryLedger() {
   const { data, error, isLoading, mutate } = useHistory();
+  const session = useSession();
+  const canEdit = session.authenticated;
   const [busyId, setBusyId] = useState<number | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -74,7 +76,8 @@ export default function HistoryLedger() {
       await action();
       await mutate();
     } catch (err) {
-      setActionError(err instanceof Error ? err.message : "Update failed.");
+      if (err instanceof ApiError && err.status === 401) void session.mutate();
+      setActionError(err instanceof ApiError && err.status !== 500 ? err.message : "Update failed.");
     } finally {
       setBusyId(null);
     }
@@ -168,6 +171,13 @@ export default function HistoryLedger() {
         <div className="border-b border-slate-800/80 p-4 sm:p-5">
           <h2 className="text-sm font-semibold text-white">Tracked picks</h2>
           <p className="text-[11px] text-slate-500">Settle each pick after full time to keep the hit rate honest.</p>
+          {!canEdit && !session.isLoading && (
+            <p className="mt-2 inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+              <Lock size={12} />
+              <Link href="/login?next=/history" className="text-emerald-300 hover:underline">Sign in</Link>
+              to settle or remove picks.
+            </p>
+          )}
           {actionError && <p role="alert" className="mt-2 text-xs text-rose-300">{actionError}</p>}
         </div>
 
@@ -176,7 +186,7 @@ export default function HistoryLedger() {
             <EmptyState
               icon={<History size={20} />}
               title="No tracked picks yet"
-              description="Open any fixture and choose “Track this pick” to start building a verifiable record."
+              description="Sign in, open any fixture and choose “Track this pick” to start building a verifiable record."
               action={<Link href="/" className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">Browse fixtures</Link>}
             />
           </div>
@@ -198,7 +208,7 @@ export default function HistoryLedger() {
                     <span>@ {row.odds.toFixed(2)} · {row.stake_units}u · {row.confidence}% conf</span>
                     <span className={row.net_units > 0 ? "text-emerald-300" : row.net_units < 0 ? "text-rose-300" : ""}>{formatUnits(row.net_units)}</span>
                   </div>
-                  <RowActions row={row} busy={busyId === row.id} onSettle={settle} onDelete={remove} />
+                  {canEdit && <RowActions row={row} busy={busyId === row.id} onSettle={settle} onDelete={remove} />}
                 </li>
               ))}
             </ul>
@@ -229,7 +239,7 @@ export default function HistoryLedger() {
                       <td className="px-3 py-3 text-right text-slate-400">{row.confidence}%</td>
                       <td className={`px-3 py-3 text-right font-medium ${row.net_units > 0 ? "text-emerald-300" : row.net_units < 0 ? "text-rose-300" : "text-slate-400"}`}>{formatUnits(row.net_units)}</td>
                       <td className="px-3 py-3"><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${RESULT_STYLE[row.result]}`}>{row.result}</span></td>
-                      <td className="px-5 py-3"><RowActions row={row} busy={busyId === row.id} onSettle={settle} onDelete={remove} /></td>
+                      <td className="px-5 py-3">{canEdit && <RowActions row={row} busy={busyId === row.id} onSettle={settle} onDelete={remove} />}</td>
                     </tr>
                   ))}
                 </tbody>

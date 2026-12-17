@@ -62,3 +62,29 @@ export interface HealthResponse {
 export function useHealth() {
   return useSWR<HealthResponse>("/api/health", fetchJson, { revalidateOnFocus: false });
 }
+
+export interface SessionResponse {
+  authenticated: boolean;
+  authConfigured: boolean;
+}
+
+export const SESSION_KEY = "/api/auth/session";
+
+export function useSession() {
+  const { data, isLoading, mutate } = useSWR<SessionResponse>(SESSION_KEY, fetchJson, {
+    revalidateOnFocus: true,
+    dedupingInterval: 10_000,
+  });
+  return {
+    authenticated: data?.authenticated ?? false,
+    authConfigured: data?.authConfigured ?? false,
+    isLoading,
+    mutate,
+  };
+}
+
+/** Only allow same-site relative paths as post-login redirects (no open redirects). */
+export function safeNextPath(raw: string | null | undefined): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return "/history";
+  return raw;
+}
