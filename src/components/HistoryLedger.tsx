@@ -1,158 +1,241 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import Link from "next/link";
+import { Database, History, LoaderCircle, Trash2, Undo2 } from "lucide-react";
+import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { HISTORY_KEY, fetchJson, useHistory } from "../hooks/use-api";
+import { formatUnits } from "../lib/format";
+import type { PredictionResult, SavedPrediction } from "../types/football";
+import StatsCard from "./StatsCard";
+import { TableSkeleton } from "./ui/Skeleton";
+import { EmptyState, ErrorState } from "./ui/States";
 
-interface SavedPrediction {
-  id: number;
-  match_label: string;
-  league: string;
-  tier: string;
-  ai_assessment: string;
-  odds: string;
-  stake_units: number;
-  confidence: number;
-  result: string;
-  net_units: string;
+const RESULT_STYLE: Record<PredictionResult, string> = {
+  PENDING: "bg-slate-500/15 text-slate-300",
+  WON: "bg-emerald-500/15 text-emerald-300",
+  LOST: "bg-rose-500/15 text-rose-300",
+  VOID: "bg-slate-500/15 text-slate-400",
+};
+
+function SetupGuide() {
+  return (
+    <EmptyState
+      icon={<Database size={20} />}
+      title="Track record needs a database"
+      description={
+        <>
+          Set <code className="rounded bg-slate-800 px-1 text-slate-200">DATABASE_URL</code> to a Postgres (Neon)
+          connection string and run <code className="rounded bg-slate-800 px-1 text-slate-200">db/schema.sql</code> once.
+          See the README for step-by-step setup.
+        </>
+      }
+    />
+  );
+}
+
+function RowActions({ row, busy, onSettle, onDelete }: {
+  row: SavedPrediction;
+  busy: boolean;
+  onSettle: (row: SavedPrediction, result: PredictionResult) => void;
+  onDelete: (row: SavedPrediction) => void;
+}) {
+  if (busy) return <LoaderCircle size={15} className="animate-spin text-slate-400" aria-label="Updating" />;
+  const btn = "rounded-md px-2 py-1 text-[11px] font-semibold ring-1 ring-inset transition";
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {row.result === "PENDING" ? (
+        <>
+          <button type="button" onClick={() => onSettle(row, "WON")} className={`${btn} bg-emerald-500/10 text-emerald-300 ring-emerald-500/30 hover:bg-emerald-500/20`}>Won</button>
+          <button type="button" onClick={() => onSettle(row, "LOST")} className={`${btn} bg-rose-500/10 text-rose-300 ring-rose-500/30 hover:bg-rose-500/20`}>Lost</button>
+          <button type="button" onClick={() => onSettle(row, "VOID")} className={`${btn} text-slate-400 ring-slate-700 hover:bg-slate-800`}>Void</button>
+        </>
+      ) : (
+        <button type="button" onClick={() => onSettle(row, "PENDING")} aria-label="Undo settlement" title="Undo settlement" className={`${btn} inline-flex items-center gap-1 text-slate-400 ring-slate-700 hover:bg-slate-800`}>
+          <Undo2 size={12} /> Undo
+        </button>
+      )}
+      <button type="button" onClick={() => onDelete(row)} aria-label={`Delete ${row.match_label}`} title="Delete" className="rounded-md p-1 text-slate-500 hover:bg-slate-800 hover:text-rose-300">
+        <Trash2 size={14} />
+      </button>
+    </div>
+  );
 }
 
 export default function HistoryLedger() {
-  const [history, setHistory] = useState<SavedPrediction[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { data, error, isLoading, mutate } = useHistory();
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const loadHistory = () => {
-    setLoading(true);
-    fetch("/api/history")
-      .then((res) => res.json())
-      .then((data) => {
-        setHistory(data.predictions || []);
-        setLoading(false);
+  const run = async (id: number, action: () => Promise<unknown>) => {
+    setBusyId(id);
+    setActionError(null);
+    try {
+      await action();
+      await mutate();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Update failed.");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const settle = (row: SavedPrediction, result: PredictionResult) =>
+    run(row.id, () =>
+      fetchJson(HISTORY_KEY, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: row.id, result }),
       })
-      .catch(() => setLoading(false));
+    );
+
+  const remove = (row: SavedPrediction) => {
+    if (!window.confirm(`Remove "${row.match_label}" from your track record?`)) return;
+    void run(row.id, () => fetchJson(`${HISTORY_KEY}?id=${row.id}`, { method: "DELETE" }));
   };
 
-  useEffect(() => {
-    loadHistory();
-  }, []);
+  if (isLoading && !data) {
+    return (
+      <div className="space-y-6">
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {Array.from({ length: 4 }).map((_, i) => <StatsCard key={i} title="Loading" value="" loading />)}
+        </div>
+        <TableSkeleton rows={6} />
+      </div>
+    );
+  }
+  if (error && !data) return <ErrorState message={error.message} onRetry={() => void mutate()} />;
+  if (!data?.configured) return <SetupGuide />;
 
-  const settlePick = async (row: SavedPrediction, outcome: "WON" | "LOST") => {
-    const stake = Number(row.stake_units || 1);
-    const odds = Number(row.odds || 1);
-    const netUnits =
-      outcome === "WON" ? Number((stake * (odds - 1)).toFixed(2)) : -stake;
-
-    await fetch("/api/history", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: row.id, result: outcome, net_units: netUnits }),
-    });
-
-    loadHistory();
-  };
-
-  const settled = history.filter((h) => h.result === "WON" || h.result === "LOST");
-  const wonCount = history.filter((h) => h.result === "WON").length;
-  const winRate =
-    settled.length > 0 ? ((wonCount / settled.length) * 100).toFixed(1) + "%" : "Pending";
-  const totalNet = history
-    .reduce((sum, h) => sum + Number(h.net_units || 0), 0)
-    .toFixed(2);
+  const { predictions, stats } = data;
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-6">
-        <h2 className="text-lg font-bold text-white">Neon Postgres Live Track Record</h2>
-        <p className="mt-1 text-xs text-slate-400">
-          Verified database ledger of saved assessments and settled outcomes.
-        </p>
-
-        <div className="mt-6 grid gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-            <span className="text-xs text-slate-400">Total Saved Picks</span>
-            <p className="mt-1 text-2xl font-black text-emerald-400">{history.length}</p>
-            <span className="text-[11px] text-slate-500">Synced with Neon DB</span>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-            <span className="text-xs text-slate-400">Settled Win Rate</span>
-            <p className="mt-1 text-2xl font-black text-sky-400">{winRate}</p>
-            <span className="text-[11px] text-slate-500">
-              {wonCount} Won / {settled.length} Settled
-            </span>
-          </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-950 p-4">
-            <span className="text-xs text-slate-400">Net Units Profit</span>
-            <p className="mt-1 text-2xl font-black text-amber-400">{totalNet}u</p>
-            <span className="text-[11px] text-slate-500">100-unit bankroll scale</span>
-          </div>
-        </div>
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatsCard title="Hit rate" value={stats.hitRate === null ? "—" : `${stats.hitRate}%`} description={`${stats.won} won / ${stats.settled} settled`} accent="emerald" />
+        <StatsCard title="Net units" value={formatUnits(stats.netUnits)} description={`Flat stakes · ${stats.staked}u risked`} accent={stats.netUnits >= 0 ? "emerald" : "rose"} />
+        <StatsCard title="ROI" value={stats.roi === null ? "—" : `${stats.roi > 0 ? "+" : ""}${stats.roi}%`} description="Return per unit staked" accent="sky" />
+        <StatsCard title="Pending" value={stats.pending} description={`${stats.total} tracked · ${stats.void} void`} accent="amber" />
       </div>
 
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-6 overflow-x-auto">
-        <h3 className="text-sm font-bold text-white mb-4">Saved Picks Ledger</h3>
-        {loading ? (
-          <p className="text-xs text-slate-400">Loading Neon database records...</p>
-        ) : history.length === 0 ? (
-          <p className="text-xs text-slate-400">
-            No picks saved yet. Click + Save Pick on any match card in the Dashboard to log it here!
-          </p>
+      {stats.cumulative.length >= 2 && (
+        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4 sm:p-5">
+          <h2 className="text-sm font-semibold text-white">Cumulative units</h2>
+          <p className="text-[11px] text-slate-500">Running profit/loss across settled picks</p>
+          <div className="mt-4 h-52">
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={stats.cumulative} margin={{ top: 5, right: 8, bottom: 0, left: -18 }}>
+                <defs>
+                  <linearGradient id="netFill" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stopColor="#34d399" stopOpacity={0.35} />
+                    <stop offset="100%" stopColor="#34d399" stopOpacity={0} />
+                  </linearGradient>
+                </defs>
+                <CartesianGrid stroke="#1e293b" vertical={false} />
+                <XAxis dataKey="n" tick={{ fill: "#64748b", fontSize: 11 }} tickLine={false} axisLine={false} />
+                <YAxis tick={{ fill: "#64748b", fontSize: 11 }} tickLine={false} axisLine={false} />
+                <ReferenceLine y={0} stroke="#475569" />
+                <Tooltip
+                  contentStyle={{ background: "#0f172a", border: "1px solid #1e293b", borderRadius: 8, fontSize: 12 }}
+                  labelFormatter={(_, p) => p?.[0]?.payload?.label ?? ""}
+                  formatter={(v) => [`${v}u`, "Net"]}
+                />
+                <Area type="monotone" dataKey="net" stroke="#34d399" strokeWidth={2} fill="url(#netFill)" />
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      )}
+
+      {stats.byTier.length > 0 && (
+        <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4 sm:p-5">
+          <h2 className="text-sm font-semibold text-white">Accuracy by signal tier</h2>
+          <div className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {stats.byTier.map((t) => (
+              <div key={t.tier} className="rounded-lg bg-slate-950/60 px-3 py-2.5">
+                <div className="text-[11px] text-slate-400">{t.tier}</div>
+                <div className="text-sm font-semibold tabular-nums text-white">{t.hitRate}% <span className="text-[11px] font-normal text-slate-500">({t.won}/{t.settled})</span></div>
+                <div className="mt-1.5 h-1 rounded-full bg-slate-800">
+                  <div className="h-1 rounded-full bg-emerald-400" style={{ width: `${t.hitRate ?? 0}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40">
+        <div className="border-b border-slate-800/80 p-4 sm:p-5">
+          <h2 className="text-sm font-semibold text-white">Tracked picks</h2>
+          <p className="text-[11px] text-slate-500">Settle each pick after full time to keep the hit rate honest.</p>
+          {actionError && <p role="alert" className="mt-2 text-xs text-rose-300">{actionError}</p>}
+        </div>
+
+        {predictions.length === 0 ? (
+          <div className="p-4">
+            <EmptyState
+              icon={<History size={20} />}
+              title="No tracked picks yet"
+              description="Open any fixture and choose “Track this pick” to start building a verifiable record."
+              action={<Link href="/" className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">Browse fixtures</Link>}
+            />
+          </div>
         ) : (
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
-              <tr>
-                <th className="pb-3 pr-4">Match</th>
-                <th className="pb-3 pr-4">Pick</th>
-                <th className="pb-3 pr-4">Odds</th>
-                <th className="pb-3 pr-4">Stake</th>
-                <th className="pb-3 pr-4">Net</th>
-                <th className="pb-3">Settle Outcome</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/70">
-              {history.map((row) => (
-                <tr key={row.id}>
-                  <td className="py-3 pr-4 font-bold text-white">
-                    {row.match_label}
-                    <span className="block text-[10px] font-normal text-slate-400">
-                      {row.league}
-                    </span>
-                  </td>
-                  <td className="py-3 pr-4 text-emerald-400">{row.ai_assessment}</td>
-                  <td className="py-3 pr-4 font-bold">{Number(row.odds).toFixed(2)}</td>
-                  <td className="py-3 pr-4 text-amber-400">{row.stake_units}u</td>
-                  <td className="py-3 pr-4 font-bold text-white">
-                    {Number(row.net_units || 0).toFixed(2)}u
-                  </td>
-                  <td className="py-3">
-                    {row.result === "PENDING" ? (
-                      <div className="flex gap-1.5">
-                        <button
-                          onClick={() => settlePick(row, "WON")}
-                          className="rounded-md bg-emerald-500/20 border border-emerald-500/40 px-2.5 py-1 text-[10px] font-bold text-emerald-400 hover:bg-emerald-500 hover:text-slate-950 transition"
-                        >
-                          Won
-                        </button>
-                        <button
-                          onClick={() => settlePick(row, "LOST")}
-                          className="rounded-md bg-rose-500/20 border border-rose-500/40 px-2.5 py-1 text-[10px] font-bold text-rose-400 hover:bg-rose-500 hover:text-white transition"
-                        >
-                          Lost
-                        </button>
-                      </div>
-                    ) : (
-                      <span
-                        className={`rounded-full px-2.5 py-1 text-[10px] font-bold ${
-                          row.result === "WON"
-                            ? "bg-emerald-500/20 text-emerald-400"
-                            : "bg-rose-500/20 text-rose-400"
-                        }`}
-                      >
-                        {row.result}
-                      </span>
-                    )}
-                  </td>
-                </tr>
+          <>
+            {/* Mobile: cards */}
+            <ul className="divide-y divide-slate-800/60 md:hidden">
+              {predictions.map((row) => (
+                <li key={row.id} className="space-y-2 p-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-medium text-white">{row.match_label}</div>
+                      <div className="text-[11px] text-slate-500">{row.league} · {row.tier}</div>
+                    </div>
+                    <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${RESULT_STYLE[row.result]}`}>{row.result}</span>
+                  </div>
+                  <div className="text-xs text-emerald-300">{row.ai_assessment}</div>
+                  <div className="flex items-center justify-between text-[11px] tabular-nums text-slate-400">
+                    <span>@ {row.odds.toFixed(2)} · {row.stake_units}u · {row.confidence}% conf</span>
+                    <span className={row.net_units > 0 ? "text-emerald-300" : row.net_units < 0 ? "text-rose-300" : ""}>{formatUnits(row.net_units)}</span>
+                  </div>
+                  <RowActions row={row} busy={busyId === row.id} onSettle={settle} onDelete={remove} />
+                </li>
               ))}
-            </tbody>
-          </table>
+            </ul>
+
+            {/* Desktop: table */}
+            <div className="hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-xs">
+                <thead className="text-[11px] text-slate-500">
+                  <tr className="border-b border-slate-800/80">
+                    <th scope="col" className="px-5 py-2.5 font-medium">Match</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Pick</th>
+                    <th scope="col" className="px-3 py-2.5 text-right font-medium">Odds</th>
+                    <th scope="col" className="px-3 py-2.5 text-right font-medium">Conf.</th>
+                    <th scope="col" className="px-3 py-2.5 text-right font-medium">Net</th>
+                    <th scope="col" className="px-3 py-2.5 font-medium">Result</th>
+                    <th scope="col" className="px-5 py-2.5 font-medium"><span className="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody className="tabular-nums">
+                  {predictions.map((row) => (
+                    <tr key={row.id} className="border-b border-slate-800/40 last:border-0">
+                      <td className="px-5 py-3">
+                        <div className="font-medium text-white">{row.match_label}</div>
+                        <div className="text-[11px] text-slate-500">{row.league} · {row.tier}</div>
+                      </td>
+                      <td className="px-3 py-3 text-emerald-300">{row.ai_assessment}</td>
+                      <td className="px-3 py-3 text-right text-slate-200">{row.odds.toFixed(2)}</td>
+                      <td className="px-3 py-3 text-right text-slate-400">{row.confidence}%</td>
+                      <td className={`px-3 py-3 text-right font-medium ${row.net_units > 0 ? "text-emerald-300" : row.net_units < 0 ? "text-rose-300" : "text-slate-400"}`}>{formatUnits(row.net_units)}</td>
+                      <td className="px-3 py-3"><span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${RESULT_STYLE[row.result]}`}>{row.result}</span></td>
+                      <td className="px-5 py-3"><RowActions row={row} busy={busyId === row.id} onSettle={settle} onDelete={remove} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
     </div>

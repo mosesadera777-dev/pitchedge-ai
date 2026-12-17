@@ -1,120 +1,105 @@
 "use client";
 
-import {
-  Activity,
-  LayoutDashboard,
-  Trophy,
-  Users,
-  Radar,
-  History,
-  Settings,
-  X,
-} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect } from "react";
+import { ChartColumn, History, LayoutDashboard, Settings, Table2, Users, X } from "lucide-react";
 
-const navigation = [
-  { label: "Dashboard", icon: LayoutDashboard },
-  { label: "Fixtures", icon: Trophy },
-  { label: "Live Analytics", icon: Activity },
-  { label: "Players", icon: Users },
-  { label: "Tactical Radar", icon: Radar },
-  { label: "Model History", icon: History },
-  { label: "Settings", icon: Settings },
-];
+export const NAV_ITEMS = [
+  { href: "/", label: "Fixtures", icon: LayoutDashboard },
+  { href: "/standings", label: "Standings", icon: Table2 },
+  { href: "/analytics", label: "Analytics", icon: ChartColumn },
+  { href: "/players", label: "Player Props", icon: Users },
+  { href: "/history", label: "Track Record", icon: History },
+  { href: "/settings", label: "Settings", icon: Settings },
+] as const;
+
+export function pageTitle(pathname: string): string {
+  return NAV_ITEMS.find((n) => n.href === pathname)?.label ?? "PitchEdge AI";
+}
 
 interface SidebarProps {
-  activePage: string;
-  onSelectPage: (label: string) => void;
-  isLive: boolean;
   mobileOpen: boolean;
   onCloseMobile: () => void;
 }
 
-export default function Sidebar({
-  activePage,
-  onSelectPage,
-  isLive,
-  mobileOpen,
-  onCloseMobile,
-}: SidebarProps) {
-  const handleSelect = (label: string) => {
-    onSelectPage(label);
-    onCloseMobile();
-  };
+export default function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onCloseMobile();
+    window.addEventListener("keydown", onKey);
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = "";
+    };
+  }, [mobileOpen, onCloseMobile]);
 
   return (
     <>
-      {mobileOpen && (
-        <div
-          onClick={onCloseMobile}
-          className="fixed inset-0 z-30 bg-black/70 backdrop-blur-sm lg:hidden"
-        />
-      )}
+      <div
+        aria-hidden
+        onClick={onCloseMobile}
+        className={`fixed inset-0 z-30 bg-black/60 backdrop-blur-sm transition-opacity lg:hidden ${
+          mobileOpen ? "opacity-100" : "pointer-events-none opacity-0"
+        }`}
+      />
 
       <aside
-        className={`fixed inset-y-0 left-0 z-40 w-64 flex-col justify-between border-r border-slate-800 bg-slate-900 p-5 transition-transform duration-200 lg:static lg:flex lg:translate-x-0 ${
-          mobileOpen ? "flex translate-x-0" : "hidden -translate-x-full"
+        aria-label="Main navigation"
+        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-800/80 bg-slate-950 px-4 py-5 transition-transform duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 ${
+          mobileOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div>
-          <div className="flex items-center justify-between pb-6 border-b border-slate-800">
-            <div className="flex items-center gap-3">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500 font-black text-slate-950 text-lg">
-                P
-              </div>
-              <div>
-                <h2 className="font-bold text-white leading-tight">PitchEdge AI</h2>
-                <span className="text-[10px] font-semibold tracking-widest text-emerald-400">
-                  FOOTBALL INTELLIGENCE
-                </span>
+        <div className="flex items-center justify-between px-2 pb-6">
+          <Link href="/" onClick={onCloseMobile} className="flex items-center gap-3">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-base font-black text-slate-950 shadow-lg shadow-emerald-500/20">
+              P
+            </div>
+            <div className="leading-tight">
+              <div className="text-sm font-bold text-white">PitchEdge AI</div>
+              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-400/90">
+                Football analytics
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={onCloseMobile}
-              className="lg:hidden rounded-lg p-1.5 text-slate-400 hover:text-white"
-              aria-label="Close menu"
-            >
-              <X size={20} />
-            </button>
-          </div>
-
-          <div className="mt-6 mb-2 px-2 text-[11px] font-bold tracking-wider text-slate-500">
-            WORKSPACE
-          </div>
-
-          <nav className="space-y-1">
-            {navigation.map((item) => {
-              const Icon = item.icon;
-              const isActive = activePage === item.label;
-
-              return (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => handleSelect(item.label)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
-                    isActive
-                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
-                      : "text-slate-400 hover:bg-slate-800/70 hover:text-white"
-                  }`}
-                >
-                  <Icon size={18} />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+          </Link>
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+            aria-label="Close menu"
+          >
+            <X size={18} />
+          </button>
         </div>
 
-        <div className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2.5 text-xs text-slate-400">
-          <span
-            className={`h-2 w-2 rounded-full ${
-              isLive ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
-            }`}
-          />
-          <span>{isLive ? "Live Free API active" : "Demo environment active"}</span>
-        </div>
+        <nav className="flex-1 space-y-0.5">
+          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
+            const active = pathname === href;
+            return (
+              <Link
+                key={href}
+                href={href}
+                onClick={onCloseMobile}
+                aria-current={active ? "page" : undefined}
+                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
+                  active
+                    ? "bg-emerald-500/10 text-emerald-300 ring-1 ring-inset ring-emerald-500/20"
+                    : "text-slate-400 hover:bg-slate-900 hover:text-slate-100"
+                }`}
+              >
+                <Icon size={17} />
+                {label}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <p className="px-2 text-[10px] leading-relaxed text-slate-600">
+          Statistical estimates only. Not betting advice.
+        </p>
       </aside>
     </>
   );

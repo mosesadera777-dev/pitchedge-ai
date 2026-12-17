@@ -1,108 +1,110 @@
 "use client";
 
-import { useEffect, useState } from "react";
-
-interface StandingRow {
-  position: number;
-  team: { name: string; shortName?: string; crest?: string };
-  playedGames: number;
-  won: number;
-  draw: number;
-  lost: number;
-  goalDifference: number;
-  points: number;
-}
-
-const LEAGUES = [
-  { code: "PL", label: "Premier League" },
-  { code: "PD", label: "La Liga" },
-  { code: "BL1", label: "Bundesliga" },
-  { code: "SA", label: "Serie A" },
-  { code: "FL1", label: "Ligue 1" },
-];
+import { useState } from "react";
+import { Table2 } from "lucide-react";
+import { useStandings } from "../hooks/use-api";
+import { LEAGUES } from "../lib/leagues";
+import FormBadges from "./FormBadges";
+import { TableSkeleton } from "./ui/Skeleton";
+import { EmptyState, ErrorState } from "./ui/States";
 
 export default function StandingsTable() {
-  const [selectedLeague, setSelectedLeague] = useState("PL");
-  const [rows, setRows] = useState<StandingRow[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    setLoading(true);
-    fetch(`/api/standings?league=${selectedLeague}`)
-      .then((res) => res.json())
-      .then((data) => {
-        setRows(data.standings || []);
-        setLoading(false);
-      })
-      .catch(() => setLoading(false));
-  }, [selectedLeague]);
+  const [league, setLeague] = useState(LEAGUES[0].code);
+  const { data, error, isLoading, mutate } = useStandings(league);
+  const rows = data?.standings ?? [];
 
   return (
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+    <div className="rounded-2xl border border-slate-800/80 bg-slate-900/40">
+      <div className="flex flex-col gap-3 border-b border-slate-800/80 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div>
-          <h2 className="text-lg font-bold text-white">Live League Standings</h2>
-          <p className="text-xs text-slate-400">Real-time table metrics powering model probabilities</p>
+          <h2 className="text-sm font-semibold text-white">
+            {data?.competition ?? LEAGUES.find((l) => l.code === league)?.name}
+          </h2>
+          <p className="text-[11px] text-slate-500">
+            Season table — the strength inputs behind every prediction
+            {data?.source === "demo" && <span className="ml-1 text-amber-300/90">· demo data</span>}
+          </p>
         </div>
-
-        <div className="flex flex-wrap gap-1.5">
-          {LEAGUES.map((lg) => (
+        <div className="-mx-1 flex gap-1 overflow-x-auto px-1" role="tablist" aria-label="League">
+          {LEAGUES.map((l) => (
             <button
-              key={lg.code}
-              onClick={() => setSelectedLeague(lg.code)}
-              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                selectedLeague === lg.code
-                  ? "bg-emerald-500 text-slate-950"
-                  : "bg-slate-950 text-slate-300 hover:bg-slate-800"
+              key={l.code}
+              type="button"
+              role="tab"
+              aria-selected={league === l.code}
+              onClick={() => setLeague(l.code)}
+              className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                league === l.code ? "bg-emerald-500 text-slate-950" : "bg-slate-800/60 text-slate-300 hover:bg-slate-800"
               }`}
             >
-              {lg.label}
+              {l.name}
             </button>
           ))}
         </div>
       </div>
 
-      {loading ? (
-        <p className="py-8 text-center text-xs text-slate-400">Loading live table...</p>
-      ) : rows.length === 0 ? (
-        <p className="py-8 text-center text-xs text-slate-400">
-          No standings returned. Ensure FOOTBALL_DATA_API_KEY is active in .env.local.
-        </p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs text-slate-300">
-            <thead className="border-b border-slate-800 text-[11px] uppercase text-slate-400">
-              <tr>
-                <th className="pb-2.5 pr-3">#</th>
-                <th className="pb-2.5 pr-4">Club</th>
-                <th className="pb-2.5 px-2 text-center">MP</th>
-                <th className="pb-2.5 px-2 text-center">W</th>
-                <th className="pb-2.5 px-2 text-center">D</th>
-                <th className="pb-2.5 px-2 text-center">L</th>
-                <th className="pb-2.5 px-2 text-center">GD</th>
-                <th className="pb-2.5 pl-2 text-right">PTS</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-                            {rows.map((row, idx) => (
-                <tr key={`${row.team.name}-${idx}`} className="hover:bg-slate-800/30">
-
-                  <td className="py-2.5 pr-3 font-bold text-slate-400">{row.position}</td>
-                  <td className="py-2.5 pr-4 font-bold text-white">
-                    {row.team.shortName || row.team.name}
-                  </td>
-                  <td className="py-2.5 px-2 text-center">{row.playedGames}</td>
-                  <td className="py-2.5 px-2 text-center text-emerald-400">{row.won}</td>
-                  <td className="py-2.5 px-2 text-center">{row.draw}</td>
-                  <td className="py-2.5 px-2 text-center text-rose-400">{row.lost}</td>
-                  <td className="py-2.5 px-2 text-center">{row.goalDifference}</td>
-                  <td className="py-2.5 pl-2 text-right font-black text-white">{row.points}</td>
+      <div className="p-2 sm:p-3">
+        {isLoading && !data ? (
+          <div className="p-2"><TableSkeleton rows={10} /></div>
+        ) : error ? (
+          <ErrorState message={error.message} onRetry={() => void mutate()} />
+        ) : rows.length === 0 ? (
+          <EmptyState icon={<Table2 size={20} />} title="No table available" description="This competition has not published standings yet." />
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left text-xs">
+              <thead className="text-[11px] text-slate-500">
+                <tr className="border-b border-slate-800/80">
+                  <th scope="col" className="px-2 py-2.5 font-medium">#</th>
+                  <th scope="col" className="px-2 py-2.5 font-medium">Club</th>
+                  <th scope="col" className="px-2 py-2.5 text-center font-medium">P</th>
+                  <th scope="col" className="px-2 py-2.5 text-center font-medium">W</th>
+                  <th scope="col" className="px-2 py-2.5 text-center font-medium">D</th>
+                  <th scope="col" className="px-2 py-2.5 text-center font-medium">L</th>
+                  <th scope="col" className="hidden px-2 py-2.5 text-center font-medium sm:table-cell">GF:GA</th>
+                  <th scope="col" className="px-2 py-2.5 text-center font-medium">GD</th>
+                  <th scope="col" className="px-2 py-2.5 text-center font-medium">Pts</th>
+                  <th scope="col" className="px-2 py-2.5 font-medium">Form</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
+              </thead>
+              <tbody className="tabular-nums">
+                {rows.map((row) => (
+                  <tr key={row.team.id} className="border-b border-slate-800/40 last:border-0 hover:bg-slate-800/20">
+                    <td className="px-2 py-2.5">
+                      <span
+                        className={`flex h-5 w-5 items-center justify-center rounded text-[10px] font-semibold ${
+                          row.position <= 4 ? "bg-emerald-500/15 text-emerald-300" : "text-slate-400"
+                        }`}
+                      >
+                        {row.position}
+                      </span>
+                    </td>
+                    <td className="px-2 py-2.5 font-medium text-slate-100">
+                      <span className="flex items-center gap-2">
+                        {row.team.crest && (
+                          // eslint-disable-next-line @next/next/no-img-element -- remote crests from many hosts
+                          <img src={row.team.crest} alt="" width={16} height={16} className="h-4 w-4 object-contain" loading="lazy" />
+                        )}
+                        {row.team.shortName}
+                      </span>
+                    </td>
+                    <td className="px-2 py-2.5 text-center text-slate-400">{row.playedGames}</td>
+                    <td className="px-2 py-2.5 text-center text-slate-300">{row.won}</td>
+                    <td className="px-2 py-2.5 text-center text-slate-300">{row.draw}</td>
+                    <td className="px-2 py-2.5 text-center text-slate-300">{row.lost}</td>
+                    <td className="hidden px-2 py-2.5 text-center text-slate-400 sm:table-cell">{row.goalsFor}:{row.goalsAgainst}</td>
+                    <td className={`px-2 py-2.5 text-center ${row.goalDifference > 0 ? "text-emerald-300" : row.goalDifference < 0 ? "text-rose-300" : "text-slate-400"}`}>
+                      {row.goalDifference > 0 ? "+" : ""}{row.goalDifference}
+                    </td>
+                    <td className="px-2 py-2.5 text-center font-semibold text-white">{row.points}</td>
+                    <td className="px-2 py-2.5"><FormBadges form={row.form} /></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
