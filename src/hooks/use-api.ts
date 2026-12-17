@@ -2,7 +2,7 @@
 
 import useSWR from "swr";
 import { useDataMode } from "./use-preferences";
-import type { MatchesResponse, SavedPrediction, StandingsResponse } from "../types/football";
+import type { MatchesResponse, PlayersResponse, SavedPrediction, StandingsResponse } from "../types/football";
 import type { TrackRecord } from "../lib/track-record";
 
 export class ApiError extends Error {
@@ -35,6 +35,12 @@ export function useMatches() {
   return useSWR<MatchesResponse>(key, fetchJson, { ...SWR_OPTS, refreshInterval: 5 * 60_000 });
 }
 
+export function usePlayers() {
+  const [mode] = useDataMode();
+  const key = mode === "demo" ? "/api/players?demo=1" : "/api/players";
+  return useSWR<PlayersResponse>(key, fetchJson, { ...SWR_OPTS, refreshInterval: 15 * 60_000 });
+}
+
 export function useStandings(league: string) {
   const [mode] = useDataMode();
   const key = `/api/standings?league=${encodeURIComponent(league)}${mode === "demo" ? "&demo=1" : ""}`;
@@ -56,7 +62,7 @@ export function useHistory() {
 export interface HealthResponse {
   status: string;
   modelVersion: string;
-  services: { footballData: boolean; database: boolean };
+  services: { footballData: boolean; database: boolean; apiFootball?: boolean };
 }
 
 export function useHealth() {

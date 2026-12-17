@@ -3,11 +3,64 @@ export type MatchStatus = "scheduled" | "live" | "finished" | "postponed";
 export type FormResult = "W" | "D" | "L";
 export type DataSource = "live" | "demo" | "demo-fallback";
 
-export interface PlayerProp {
+export type PlayerPosition = "Attacker" | "Midfielder" | "Defender" | "Goalkeeper";
+
+/** Season-to-date stats for one player in one competition (provider-agnostic). */
+export interface PlayerSeasonStats {
+  id: string;
+  name: string;
+  teamName: string;
+  position: PlayerPosition;
+  appearances: number;
+  starts: number;
+  minutes: number;
+  goals: number;
+  assists: number;
+  shotsOnTarget: number | null; // null = provider did not report it
+  yellowCards: number;
+  redCards: number;
+  rating: number | null;
+  penaltyTaker: boolean;
+}
+
+/** One player's projection for one upcoming fixture. Probabilities are whole percentages. */
+export interface PlayerProjection {
+  key: string; // `${matchId}:${playerId}`
+  playerId: string;
   name: string;
   team: string;
-  probability: number; // 0–100
-  reason: string;
+  teamCode: string;
+  position: PlayerPosition;
+  matchId: string;
+  opponent: string;
+  isHome: boolean;
+  kickoff: string;
+  leagueCode: string;
+  expectedMinutes: number;
+  anytimeGoal: number;
+  assist: number;
+  card: number;
+  shotsOnTargetExpected: number; // mean shots on target in the match
+  shotOnTarget: number; // P(1+ shot on target)
+  form: {
+    appearances: number;
+    starts: number;
+    avgMinutes: number;
+    goalsPer90: number;
+    assistsPer90: number;
+    rating: number | null;
+  };
+  notes: string[];
+}
+
+export interface PlayersResponse {
+  source: DataSource;
+  reason?: string;
+  generatedAt: string;
+  /** When the player statistics were fetched from the upstream provider (oldest league used). */
+  statsAsOf?: string;
+  providers: string[];
+  players: PlayerProjection[];
 }
 
 /** Season-level strength inputs for one team, derived from its league table row. */
@@ -30,6 +83,9 @@ export interface FootballMatch {
   id: string;
   homeTeam: string;
   awayTeam: string;
+  /** Full club names when the provider gives them (used to match player data). */
+  homeTeamFull?: string;
+  awayTeamFull?: string;
   homeCode: string;
   awayCode: string;
   league: string;
@@ -57,8 +113,6 @@ export interface FootballMatch {
 
   refereeName: string;
   refereeAvgCards: number | null;
-  likelyScorers: PlayerProp[];
-  likelyCarded: PlayerProp[];
   tacticalEdge: string;
   avoidReason?: string;
 }

@@ -1,6 +1,7 @@
 # Local secrets for `npm run preview:cf` (wrangler). Copy to .dev.vars — never commit it.
 NEXTJS_ENV=development
 FOOTBALL_DATA_API_KEY=
+API_FOOTBALL_KEY=
 DATABASE_URL=
 ADMIN_PASSWORD=
 JWT_SECRET=

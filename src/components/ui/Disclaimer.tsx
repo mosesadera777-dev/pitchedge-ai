@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { Info } from "lucide-react";
 
 export const DISCLAIMER_TEXT =
@@ -12,7 +13,14 @@ export function DisclaimerFooter() {
         to lose. Support: <span className="text-slate-400">begambleaware.org</span> ·{" "}
         <span className="text-slate-400">ncpgambling.org</span>.
       </p>
-      <p className="mt-2">Football data provided by the football-data.org API.</p>
+      <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <nav aria-label="Legal and methodology" className="flex flex-wrap gap-x-4 gap-y-1">
+          <Link href="/methodology" className="text-slate-400 hover:text-white">Methodology</Link>
+          <Link href="/privacy" className="text-slate-400 hover:text-white">Privacy Policy</Link>
+          <Link href="/terms" className="text-slate-400 hover:text-white">Terms of Use</Link>
+        </nav>
+        <p>Data: football-data.org · player statistics: API-Football. 18+ only.</p>
+      </div>
     </footer>
   );
 }

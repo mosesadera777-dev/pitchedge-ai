@@ -1,13 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useSWRConfig } from "swr";
-import { Check, LoaderCircle, Lock, Save } from "lucide-react";
+import { Check, LoaderCircle, Save } from "lucide-react";
 import { ApiError, HISTORY_KEY, fetchJson, useSession } from "../hooks/use-api";
 import { CATEGORY_META } from "../lib/categories";
 import type { FootballMatch } from "../types/football";
+import ReadOnlyBadge from "./ui/ReadOnlyBadge";
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
 
@@ -66,12 +66,9 @@ export default function SavePickButton({
 
   if (!session.isLoading && !session.authenticated) {
     return (
-      <Link
-        href={`/login?next=${encodeURIComponent(pathname)}`}
-        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-700"
-      >
-        <Lock size={15} /> Sign in to track picks
-      </Link>
+      <div className="flex flex-col items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-center ring-1 ring-inset ring-slate-800">
+        <ReadOnlyBadge next={pathname} action="track picks" />
+      </div>
     );
   }
 

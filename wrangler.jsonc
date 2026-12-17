@@ -30,6 +30,14 @@
       "simple": { "limit": 30, "period": 60 }
     }
   ]
-  // Secrets (DATABASE_URL, FOOTBALL_DATA_API_KEY, ADMIN_PASSWORD, JWT_SECRET) are NOT
-  // configured here — set them with `npx wrangler secret put <NAME>`. See README.
+  // Optional: a global KV cache for API-Football player stats, shared by every Cloudflare
+  // location so the 100 requests/day quota is spent once per 12 h worldwide. Without it,
+  // stats are cached per location (Cache API) and per isolate. To enable:
+  //   npx wrangler kv namespace create PROPS_CACHE
+  // then add (with the id it prints):
+  // "kv_namespaces": [{ "binding": "PROPS_CACHE", "id": "<namespace-id>" }],
+  //
+  // Secrets (DATABASE_URL, FOOTBALL_DATA_API_KEY, API_FOOTBALL_KEY, ADMIN_PASSWORD,
+  // JWT_SECRET) are NOT configured here — set them with `npx wrangler secret put <NAME>`.
+  // Plain settings such as SITE_URL can go in "vars". See README.
 }

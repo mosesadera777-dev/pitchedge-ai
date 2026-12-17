@@ -15,7 +15,13 @@ export const NAV_ITEMS = [
 ] as const;
 
 export function pageTitle(pathname: string): string {
-  if (pathname === "/login") return "Sign in";
+  const extra: Record<string, string> = {
+    "/login": "Sign in",
+    "/methodology": "Methodology",
+    "/privacy": "Privacy Policy",
+    "/terms": "Terms of Use",
+  };
+  if (extra[pathname]) return extra[pathname];
   return NAV_ITEMS.find((n) => n.href === pathname)?.label ?? "PitchEdge AI";
 }
 

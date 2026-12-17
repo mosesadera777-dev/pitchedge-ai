@@ -28,6 +28,8 @@ function toMatch(m: RawFixture, strengths: Map<number, TeamStrength>): FootballM
     id: `fd-${m.id}`,
     homeTeam: homeName,
     awayTeam: awayName,
+    homeTeamFull: m.homeTeam?.name || undefined,
+    awayTeamFull: m.awayTeam?.name || undefined,
     homeCode: m.homeTeam?.tla || homeName.slice(0, 3).toUpperCase(),
     awayCode: m.awayTeam?.tla || awayName.slice(0, 3).toUpperCase(),
     league: m.competition?.name || "Other",
@@ -43,8 +45,6 @@ function toMatch(m: RawFixture, strengths: Map<number, TeamStrength>): FootballM
     awayStrength: away,
     refereeName: referee?.name || "TBA",
     refereeAvgCards: null,
-    likelyScorers: [],
-    likelyCarded: [],
     tacticalEdge:
       home && away
         ? `Table: #${home.position} (${home.ppg.toFixed(2)} PPG) vs #${away.position} (${away.ppg.toFixed(2)} PPG).`
