@@ -1,45 +1,34 @@
 import { NextResponse } from "next/server";
 import { getDb, isDatabaseConfigured, isSchemaMissingError } from "@/src/lib/db";
+import { NO_STORE, jsonError, readJsonBody } from "@/src/lib/security";
 import {
   computeTrackRecord,
-  isPredictionResult,
   netUnitsFor,
   normalizeRow,
+  parseId,
   parseNewPrediction,
+  parseSettlement,
 } from "@/src/lib/track-record";
+import { guardWrite } from "@/src/lib/write-guard";
 
-const NO_STORE = { "Cache-Control": "no-store" };
+const MAX_POST_BYTES = 4 * 1024;
+const MAX_PATCH_BYTES = 512;
 
 function json(body: unknown, status = 200) {
   return NextResponse.json(body, { status, headers: NO_STORE });
 }
 
 function notConfigured() {
-  return json(
-    { configured: false, error: "DATABASE_URL is not configured. Track record is disabled." },
-    503
-  );
+  return jsonError(503, "Track record storage is not configured.");
 }
 
+/** Logs the real error server-side; the client only ever gets a generic message. */
 function dbError(err: unknown, action: string) {
   console.error(`[history] ${action} failed:`, err);
   if (isSchemaMissingError(err)) {
-    return json({ error: "Database schema is out of date. Run db/schema.sql against your database." }, 503);
+    return jsonError(503, "Database schema is out of date. Run db/schema.sql against your database.");
   }
-  return json({ error: `Failed to ${action}.` }, 500);
-}
-
-async function readBody(request: Request): Promise<unknown> {
-  try {
-    return await request.json();
-  } catch {
-    return undefined;
-  }
-}
-
-function parseId(v: unknown): number | null {
-  const id = Number(v);
-  return Number.isInteger(id) && id > 0 ? id : null;
+  return jsonError(500, `Failed to ${action}.`);
 }
 
 export async function GET() {
@@ -58,9 +47,14 @@ export async function GET() {
 }
 
 export async function POST(request: Request) {
+  const denied = await guardWrite(request);
+  if (denied) return denied;
   if (!isDatabaseConfigured()) return notConfigured();
-  const parsed = parseNewPrediction(await readBody(request));
-  if (!parsed.ok) return json({ error: "Invalid prediction", details: parsed.errors }, 400);
+
+  const body = await readJsonBody(request, MAX_POST_BYTES);
+  if (!body.ok) return body.response;
+  const parsed = parseNewPrediction(body.value);
+  if (!parsed.ok) return json({ error: "Invalid prediction.", details: parsed.errors }, 400);
   const p = parsed.value;
 
   try {
@@ -73,9 +67,7 @@ export async function POST(request: Request) {
       ON CONFLICT (match_id) WHERE match_id IS NOT NULL DO NOTHING
       RETURNING *
     `;
-    if (inserted.length === 0) {
-      return json({ error: "This match is already in your track record." }, 409);
-    }
+    if (inserted.length === 0) return jsonError(409, "This match is already in your track record.");
     return json({ saved: normalizeRow(inserted[0]) }, 201);
   } catch (err) {
     return dbError(err, "save prediction");
@@ -83,18 +75,20 @@ export async function POST(request: Request) {
 }
 
 export async function PATCH(request: Request) {
+  const denied = await guardWrite(request);
+  if (denied) return denied;
   if (!isDatabaseConfigured()) return notConfigured();
-  const body = (await readBody(request)) as Record<string, unknown> | undefined;
-  const id = parseId(body?.id);
-  const result = body?.result;
-  if (!id || !isPredictionResult(result)) {
-    return json({ error: "Body must include a numeric id and result of PENDING, WON, LOST or VOID." }, 400);
-  }
+
+  const body = await readJsonBody(request, MAX_PATCH_BYTES);
+  if (!body.ok) return body.response;
+  const parsed = parseSettlement(body.value);
+  if (!parsed.ok) return jsonError(400, parsed.error);
+  const { id, result } = parsed.value;
 
   try {
     const sql = getDb();
     const existing = await sql`SELECT odds, stake_units FROM predictions WHERE id = ${id}`;
-    if (existing.length === 0) return json({ error: "Prediction not found." }, 404);
+    if (existing.length === 0) return jsonError(404, "Prediction not found.");
     const row = normalizeRow(existing[0]);
     // P/L is always computed server-side from the stored odds and stake.
     const net = netUnitsFor(result, row.odds, row.stake_units);
@@ -113,12 +107,22 @@ export async function PATCH(request: Request) {
 }
 
 export async function DELETE(request: Request) {
+  const denied = await guardWrite(request);
+  if (denied) return denied;
   if (!isDatabaseConfigured()) return notConfigured();
-  const id = parseId(new URL(request.url).searchParams.get("id"));
-  if (!id) return json({ error: "Query parameter id is required." }, 400);
+
+  // DELETE takes no body.
+  const declared = Number(request.headers.get("content-length") ?? 0);
+  if (declared > 0) return jsonError(413, "DELETE requests must not include a body.");
+
+  const params = new URL(request.url).searchParams;
+  if ([...params.keys()].some((k) => k !== "id")) return jsonError(400, "Only the id query parameter is allowed.");
+  const id = parseId(params.get("id"));
+  if (!id) return jsonError(400, "Query parameter id must be a positive integer.");
+
   try {
     const deleted = await getDb()`DELETE FROM predictions WHERE id = ${id} RETURNING id`;
-    if (deleted.length === 0) return json({ error: "Prediction not found." }, 404);
+    if (deleted.length === 0) return jsonError(404, "Prediction not found.");
     return json({ deleted: id });
   } catch (err) {
     return dbError(err, "delete prediction");

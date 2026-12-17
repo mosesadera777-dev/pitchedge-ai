@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useSWRConfig } from "swr";
-import { Check, LoaderCircle, Save } from "lucide-react";
-import { ApiError, HISTORY_KEY, fetchJson } from "../hooks/use-api";
+import { Check, LoaderCircle, Lock, Save } from "lucide-react";
+import { ApiError, HISTORY_KEY, fetchJson, useSession } from "../hooks/use-api";
 import { CATEGORY_META } from "../lib/categories";
 import type { FootballMatch } from "../types/football";
 
@@ -20,6 +22,8 @@ export default function SavePickButton({
 }) {
   const [state, setState] = useState<SaveState>({ kind: "idle" });
   const { mutate } = useSWRConfig();
+  const session = useSession();
+  const pathname = usePathname();
   const disabled = match.category === "avoid" || state.kind === "saving" || state.kind === "saved";
 
   const save = async () => {
@@ -47,15 +51,29 @@ export default function SavePickButton({
         setState({ kind: "saved" });
         return;
       }
+      if (err instanceof ApiError && err.status === 401) {
+        void session.mutate(); // session expired — flip UI to the signed-out state
+      }
       setState({
         kind: "error",
         message:
-          err instanceof ApiError && err.status === 503
+          err instanceof ApiError && [401, 429, 503].includes(err.status)
             ? err.message
             : "Could not save. Please try again.",
       });
     }
   };
+
+  if (!session.isLoading && !session.authenticated) {
+    return (
+      <Link
+        href={`/login?next=${encodeURIComponent(pathname)}`}
+        className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-800 px-4 py-2.5 text-sm font-semibold text-slate-200 transition hover:bg-slate-700"
+      >
+        <Lock size={15} /> Sign in to track picks
+      </Link>
+    );
+  }
 
   return (
     <div className="space-y-1.5">

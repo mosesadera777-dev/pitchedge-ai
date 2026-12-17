@@ -4,6 +4,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 import { Menu } from "lucide-react";
 import Sidebar, { pageTitle } from "./Sidebar";
+import AuthControls from "./AuthControls";
 import DataStatus from "./DataStatus";
 import { DisclaimerFooter } from "./ui/Disclaimer";
 
@@ -31,7 +32,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
               </button>
               <h1 className="text-base font-semibold tracking-tight text-white">{pageTitle(pathname)}</h1>
             </div>
-            <DataStatus />
+            <div className="flex items-center gap-2">
+              <DataStatus />
+              <AuthControls />
+            </div>
           </div>
         </header>
 

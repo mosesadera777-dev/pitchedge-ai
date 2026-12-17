@@ -16,6 +16,7 @@
 /out/
 /.open-next
 /.wrangler
+cloudflare-env.d.ts
 
 # production
 /build
@@ -30,9 +31,11 @@ yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files — never commit secrets. Only the template is tracked.
+# env files — never commit secrets. Only the templates are tracked.
 .env*
 !.env.example
+.dev.vars*
+!.dev.vars.example
 
 # vercel
 .vercel

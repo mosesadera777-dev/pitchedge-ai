@@ -15,6 +15,7 @@ export const NAV_ITEMS = [
 ] as const;
 
 export function pageTitle(pathname: string): string {
+  if (pathname === "/login") return "Sign in";
   return NAV_ITEMS.find((n) => n.href === pathname)?.label ?? "PitchEdge AI";
 }
 

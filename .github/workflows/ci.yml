@@ -19,3 +19,7 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run build
+      - name: Cloudflare Workers bundle (OpenNext)
+        run: npm run build:cf
+        env:
+          WRANGLER_SEND_METRICS: "false"
