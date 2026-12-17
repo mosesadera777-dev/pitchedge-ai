@@ -1,69 +1,179 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import { useEffect, useState } from "react";
+import { Activity, Trophy, ShieldCheck, AlertTriangle } from "lucide-react";
+import Header from "../src/components/Header";
+import MatchCard from "../src/components/MatchCard";
+import Sidebar from "../src/components/Sidebar";
+import StandingsTable from "../src/components/StandingsTable";
+import StatsCard from "../src/components/StatsCard";
+import WorkspaceViews from "../src/components/WorkspaceViews";
+import { getMatchCounts } from "../src/lib/analytics";
+import { MOCK_MATCHES } from "../src/lib/mock-data";
+import { FootballMatch, MatchCategory } from "../src/types/football";
+
+export default function HomePage() {
+  const [liveMatches, setLiveMatches] = useState<FootballMatch[]>([]);
+  const [source, setSource] = useState<string>("loading");
+  const [demoMode, setDemoMode] = useState<boolean>(true);
+  const [activeTab, setActiveTab] = useState<MatchCategory | "all">("all");
+  const [activePage, setActivePage] = useState<string>("Dashboard");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [bankroll, setBankroll] = useState<number>(1000);
+  const [mobileOpen, setMobileOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    fetch("/api/matches")
+      .then((res) => res.json())
+      .then((data) => {
+        setLiveMatches(data.matches || []);
+        setSource(data.source || "demo");
+        if (data.source === "live") setDemoMode(false);
+      })
+      .catch(() => setSource("error"));
+  }, []);
+
+  const activeMatches = demoMode ? MOCK_MATCHES : liveMatches;
+  const counts = getMatchCounts(activeMatches);
+
+  const filteredMatches = activeMatches.filter((m) => {
+    const matchesTab = activeTab === "all" || m.category === activeTab;
+    const q = searchQuery.toLowerCase();
+    const matchesSearch =
+      !q ||
+      m.homeTeam.toLowerCase().includes(q) ||
+      m.awayTeam.toLowerCase().includes(q) ||
+      m.league.toLowerCase().includes(q);
+    return matchesTab && matchesSearch;
+  });
+
+  const isLive = !demoMode && source === "live";
+  const isMatchView = activePage === "Dashboard" || activePage === "Fixtures";
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
+    <div className="flex min-h-screen bg-slate-950 text-slate-100">
+      <Sidebar
+        activePage={activePage}
+        onSelectPage={setActivePage}
+        isLive={isLive}
+        mobileOpen={mobileOpen}
+        onCloseMobile={() => setMobileOpen(false)}
+      />
+
+      <div className="flex-1 flex flex-col min-w-0">
+        <Header
+          activePage={activePage}
+          demoMode={demoMode}
+          onToggleDemo={() => setDemoMode((prev) => !prev)}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          bankroll={bankroll}
+          onBankrollChange={setBankroll}
+          onOpenMobileMenu={() => setMobileOpen(true)}
         />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
-        </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 sm:px-6 py-8">
+          {activePage === "Fixtures" && (
+            <div className="mb-8">
+              <StandingsTable />
+            </div>
+          )}
+
+          {isMatchView ? (
+            <>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 pb-8">
+                <StatsCard
+                  title="Total Matches"
+                  value={String(counts.total)}
+                  description="Global fixtures analyzed"
+                  icon={<Trophy size={18} />}
+                />
+                <StatsCard
+                  title="Safe Picks"
+                  value={String(counts.safe)}
+                  description="High probability signals"
+                  icon={<ShieldCheck size={18} />}
+                />
+                <StatsCard
+                  title="Profitable +EV"
+                  value={String(counts.value)}
+                  description="Mispriced bookmaker odds"
+                  icon={<Activity size={18} />}
+                />
+                <StatsCard
+                  title="Traps Avoided"
+                  value={String(counts.avoid)}
+                  description="Flagged do-not-bet games"
+                  icon={<AlertTriangle size={18} />}
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-2 pb-6">
+                <button
+                  onClick={() => setActiveTab("all")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    activeTab === "all" ? "bg-white text-slate-950" : "bg-slate-900 text-slate-300 hover:bg-slate-800"
+                  }`}
+                >
+                  All Matches ({counts.total})
+                </button>
+                <button
+                  onClick={() => setActiveTab("safe")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    activeTab === "safe" ? "bg-emerald-500 text-slate-950" : "bg-slate-900 text-emerald-400 hover:bg-slate-800"
+                  }`}
+                >
+                  Safe Picks ({counts.safe})
+                </button>
+                <button
+                  onClick={() => setActiveTab("value")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    activeTab === "value" ? "bg-sky-500 text-slate-950" : "bg-slate-900 text-sky-400 hover:bg-slate-800"
+                  }`}
+                >
+                  Profitable +EV ({counts.value})
+                </button>
+                <button
+                  onClick={() => setActiveTab("risky")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    activeTab === "risky" ? "bg-amber-500 text-slate-950" : "bg-slate-900 text-amber-400 hover:bg-slate-800"
+                  }`}
+                >
+                  High Risk ({counts.risky})
+                </button>
+                <button
+                  onClick={() => setActiveTab("avoid")}
+                  className={`rounded-xl px-4 py-2 text-xs font-bold transition ${
+                    activeTab === "avoid" ? "bg-rose-500 text-white" : "bg-slate-900 text-rose-400 hover:bg-slate-800"
+                  }`}
+                >
+                  Do Not Bet ({counts.avoid})
+                </button>
+              </div>
+
+              {source === "loading" ? (
+                <p className="text-center text-slate-400 py-12">Analyzing global football fixtures...</p>
+              ) : filteredMatches.length > 0 ? (
+                <div className="grid gap-5 md:grid-cols-2">
+                  {filteredMatches.map((match) => (
+                    <MatchCard key={match.id} match={match} />
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-10 text-center text-xs text-slate-400">
+                  No matches found matching your current filter or search.
+                </div>
+              )}
+            </>
+          ) : (
+            <WorkspaceViews activePage={activePage} matches={activeMatches} />
+          )}
+
+          <footer className="mt-12 border-t border-slate-800/80 pt-6 text-center text-xs text-slate-500">
+            PitchEdge AI provides statistical probability models for informational purposes only. No prediction is 100% guaranteed. Football data provided by the Football-Data.org API.
+          </footer>
+        </main>
+      </div>
     </div>
   );
 }
