@@ -1,16 +1,10 @@
 {
-  "name": "PitchEdge AI | Football Intelligence",
+  "name": "PitchEdge AI · Football analytics",
   "short_name": "PitchEdge AI",
-  "description": "Global football statistics, probability models, and staking analytics.",
+  "description": "Transparent football match probabilities, confidence scores and model track record.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#020617",
-  "theme_color": "#10b981",
-  "icons": [
-    {
-      "src": "/favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
-    }
-  ]
+  "theme_color": "#020617",
+  "icons": [{ "src": "/favicon.ico", "sizes": "64x64 32x32 24x24 16x16", "type": "image/x-icon" }]
 }
