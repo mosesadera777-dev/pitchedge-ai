@@ -119,12 +119,22 @@ export interface NewPredictionInput {
   kickoff: string | null;
 }
 
+const NEW_PREDICTION_KEYS = [
+  "match_id", "match_label", "league", "tier", "ai_assessment",
+  "odds", "stake_units", "confidence", "kickoff",
+];
+
 /** Validates a POST body. Returns either the clean input or a list of problems. */
 export function parseNewPrediction(
   body: unknown
 ): { ok: true; value: NewPredictionInput } | { ok: false; errors: string[] } {
   const errors: string[] = [];
-  const b = (body ?? {}) as Record<string, unknown>;
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, errors: ["body must be a JSON object"] };
+  }
+  const b = body as Record<string, unknown>;
+  const unknown = Object.keys(b).filter((k) => !NEW_PREDICTION_KEYS.includes(k));
+  if (unknown.length) errors.push(`unknown field(s): ${unknown.slice(0, 5).join(", ")}`);
   const str = (key: string, max: number, required = true): string | null => {
     const v = b[key];
     if (v === undefined || v === null || v === "") {
@@ -138,8 +148,8 @@ export function parseNewPrediction(
     return v.trim();
   };
   const numIn = (key: string, min: number, max: number): number => {
-    const v = Number(b[key]);
-    if (!Number.isFinite(v) || v < min || v > max) {
+    const v = b[key];
+    if (typeof v !== "number" || !Number.isFinite(v) || v < min || v > max) {
       errors.push(`${key} must be a number between ${min} and ${max}`);
       return 0;
     }
@@ -164,4 +174,31 @@ export function parseNewPrediction(
   }
 
   return errors.length ? { ok: false, errors } : { ok: true, value };
+}
+
+const MAX_DB_ID = 2_147_483_647;
+
+/** Strictly parses a positive integer id (number, or digit-only string from a query). */
+export function parseId(v: unknown): number | null {
+  if (typeof v === "string" && !/^[1-9]\d{0,9}$/.test(v)) return null;
+  const id = typeof v === "string" ? Number(v) : v;
+  return typeof id === "number" && Number.isInteger(id) && id > 0 && id <= MAX_DB_ID ? id : null;
+}
+
+/** Validates a PATCH body: exactly { id, result }. */
+export function parseSettlement(
+  body: unknown
+): { ok: true; value: { id: number; result: PredictionResult } } | { ok: false; error: string } {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return { ok: false, error: "Body must be a JSON object." };
+  }
+  const b = body as Record<string, unknown>;
+  if (Object.keys(b).some((k) => k !== "id" && k !== "result")) {
+    return { ok: false, error: "Only id and result may be sent." };
+  }
+  const id = typeof b.id === "number" ? parseId(b.id) : null;
+  if (!id || !isPredictionResult(b.result)) {
+    return { ok: false, error: "Body must include a numeric id and result of PENDING, WON, LOST or VOID." };
+  }
+  return { ok: true, value: { id, result: b.result } };
 }

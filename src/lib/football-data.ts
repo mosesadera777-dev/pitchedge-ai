@@ -17,7 +17,37 @@ export function getFootballDataKey(): string | undefined {
   return key ? key : undefined;
 }
 
-async function fdFetch<T>(path: string, revalidateSeconds: number): Promise<T> {
+/**
+ * Per-instance response cache with in-flight de-duplication. Next's fetch cache is not
+ * persisted on Cloudflare Workers without an incremental-cache backend, so this keeps
+ * upstream traffic within football-data.org's free-tier rate limit on any runtime.
+ */
+const responseCache = new Map<string, { expiresAt: number; promise: Promise<unknown> }>();
+const MAX_CACHE_ENTRIES = 100;
+
+function fdFetch<T>(path: string, revalidateSeconds: number): Promise<T> {
+  const now = Date.now();
+  const hit = responseCache.get(path);
+  if (hit && hit.expiresAt > now) return hit.promise as Promise<T>;
+
+  if (responseCache.size >= MAX_CACHE_ENTRIES) {
+    for (const [k, v] of responseCache) if (v.expiresAt <= now) responseCache.delete(k);
+  }
+  const promise = fdFetchUncached<T>(path, revalidateSeconds);
+  responseCache.set(path, { expiresAt: now + revalidateSeconds * 1000, promise });
+  // Never cache failures.
+  promise.catch(() => {
+    if (responseCache.get(path)?.promise === promise) responseCache.delete(path);
+  });
+  return promise;
+}
+
+/** Test helper. */
+export function clearFootballDataCache() {
+  responseCache.clear();
+}
+
+async function fdFetchUncached<T>(path: string, revalidateSeconds: number): Promise<T> {
   const key = getFootballDataKey();
   if (!key) throw new FootballDataError("FOOTBALL_DATA_API_KEY is not configured", 401);
 
