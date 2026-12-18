@@ -7,6 +7,7 @@ import { Area, AreaChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Too
 import { ApiError, HISTORY_KEY, fetchJson, useHistory, useSession } from "../hooks/use-api";
 import { formatUnits } from "../lib/format";
 import type { PredictionResult, SavedPrediction } from "../types/football";
+import AutoSettleButton from "./AutoSettleButton";
 import StatsCard from "./StatsCard";
 import ReadOnlyBadge from "./ui/ReadOnlyBadge";
 import { TableSkeleton } from "./ui/Skeleton";
@@ -182,6 +183,7 @@ export default function HistoryLedger() {
         <div className="border-b border-slate-800/80 p-4 sm:p-5">
           <h2 className="text-sm font-semibold text-white">Tracked picks</h2>
           <p className="text-[11px] text-slate-500">Settle each pick after full time to keep the hit rate honest.</p>
+          {canEdit && <AutoSettleButton pending={stats.pending} />}
           {!canEdit && !session.isLoading && (
             <div className="mt-2">
               <ReadOnlyBadge next="/history" action="settle or remove picks" />

@@ -148,6 +148,28 @@ describe("slips", () => {
     expect(nextDay.weekly).toEqual(first.weekly); // same ISO week
   });
 
+  it("archives each live slip once and serves the archive's canonical snapshot", async () => {
+    const cache = createLayeredCache([memoryLayer()]);
+    const archived: string[] = [];
+    const deps = {
+      cache,
+      now: () => new Date("2026-12-17T10:00:00Z"),
+      getMatches: async (): Promise<MatchesResponse> => ({
+        source: "live", generatedAt: "", activeProviders: [], matches: getDemoMatches(new Date("2026-12-17T10:00:00Z")),
+      }),
+      // Simulate another instance having archived a different daily slip first.
+      archive: async <T extends { kind: string; title: string }>(slip: T) => {
+        archived.push(slip.kind);
+        return slip.kind === "daily" ? { ...slip, title: "Archived first" } : slip;
+      },
+    };
+    const first = await getSlips({}, deps);
+    expect(first.daily.title).toBe("Archived first");
+    const second = await getSlips({}, deps);
+    expect(second.daily.title).toBe("Archived first");
+    expect(archived.sort()).toEqual(["daily", "weekly"]); // once per period, not per request
+  });
+
   it("never freezes demo or fallback slips", async () => {
     const cache = createLayeredCache([memoryLayer()]);
     const demo = getDemoMatches(new Date("2026-12-17T10:00:00Z"));

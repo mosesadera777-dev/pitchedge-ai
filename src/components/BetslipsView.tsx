@@ -6,6 +6,7 @@ import { useCopy } from "../hooks/use-copy";
 import { formatKickoff } from "../lib/format";
 import { formatSlipText, type ConfidenceBadge, type Slip, type SlipLeg } from "../lib/slips";
 import { Skeleton } from "./ui/Skeleton";
+import SlipArchive from "./SlipArchive";
 import ResponsibleBanner from "./ui/ResponsibleBanner";
 import { EmptyState, ErrorState } from "./ui/States";
 
@@ -171,6 +172,8 @@ export default function BetslipsView() {
           </p>
         </>
       ) : null}
+
+      <SlipArchive />
     </div>
   );
 }

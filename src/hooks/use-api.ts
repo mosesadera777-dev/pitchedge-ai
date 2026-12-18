@@ -5,6 +5,7 @@ import { useDataMode } from "./use-preferences";
 import type { MatchesResponse, PlayersResponse, SavedPrediction, StandingsResponse } from "../types/football";
 import type { TrackRecord } from "../lib/track-record";
 import type { SlipsResponse } from "../lib/slips";
+import type { RecentSlipsResponse } from "../lib/settlement";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: unknown) {
@@ -46,6 +47,16 @@ export function useSlips() {
   const [mode] = useDataMode();
   const key = mode === "demo" ? "/api/slips?demo=1" : "/api/slips";
   return useSWR<SlipsResponse>(key, fetchJson, { ...SWR_OPTS, refreshInterval: 10 * 60_000 });
+}
+
+export const SLIP_ARCHIVE_KEY = "/api/slips/archive";
+
+/** Past Daily / Weekly slips with graded legs. Only live slips are archived. */
+export function useSlipArchive(enabled = true) {
+  return useSWR<RecentSlipsResponse>(enabled ? SLIP_ARCHIVE_KEY : null, fetchJson, {
+    ...SWR_OPTS,
+    refreshInterval: 15 * 60_000,
+  });
 }
 
 export function useStandings(league: string) {

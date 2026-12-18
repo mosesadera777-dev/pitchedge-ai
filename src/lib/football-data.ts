@@ -141,7 +141,12 @@ export interface RawFixture {
   homeTeam?: { id?: number; name?: string; shortName?: string; tla?: string };
   awayTeam?: { id?: number; name?: string; shortName?: string; tla?: string };
   competition?: { code?: string; name?: string };
-  score?: { fullTime?: { home?: number | null; away?: number | null } };
+  score?: {
+    duration?: string;
+    fullTime?: { home?: number | null; away?: number | null };
+    /** Present when a match went to extra time / penalties: the 90-minute score. */
+    regularTime?: { home?: number | null; away?: number | null };
+  };
   referees?: Array<{ name?: string; type?: string }>;
 }
 
@@ -174,4 +179,27 @@ export async function fetchFixtures(days: number): Promise<RawFixture[]> {
     900
   );
   return (data.matches ?? []).filter((m) => typeof m.id === "number" && typeof m.utcDate === "string");
+}
+
+/* ---------- Results (settlement) ---------- */
+
+const RESULTS_BATCH = 25;
+const RESULTS_TTL_SECONDS = 120;
+
+/**
+ * Official results for specific fixtures, batched through `/matches?ids=` so settling a
+ * whole ledger costs one request per {@link RESULTS_BATCH} fixtures. Results are cached
+ * briefly so repeated admin clicks or archive reads don't re-hit the upstream.
+ */
+export async function fetchMatchResults(ids: number[]): Promise<Map<number, RawFixture>> {
+  const unique = [...new Set(ids.filter((id) => Number.isSafeInteger(id) && id > 0))].sort((a, b) => a - b);
+  const out = new Map<number, RawFixture>();
+  for (let i = 0; i < unique.length; i += RESULTS_BATCH) {
+    const batch = unique.slice(i, i + RESULTS_BATCH);
+    const data = await fdFetch<{ matches?: RawFixture[] }>(`/matches?ids=${batch.join(",")}`, RESULTS_TTL_SECONDS);
+    for (const m of data.matches ?? []) {
+      if (typeof m.id === "number" && typeof m.status === "string") out.set(m.id, m);
+    }
+  }
+  return out;
 }

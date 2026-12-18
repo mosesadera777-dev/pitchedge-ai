@@ -69,9 +69,14 @@ export default function MethodologyPage() {
 
       <LegalSection title="Track record">
         <p>
-          Picks are tracked at a flat one-unit stake at the model&apos;s fair odds and settled after the match. The
-          ledger is public and read-only; only the site operator can add or settle entries. Small samples are noisy:
-          judge the model over hundreds of picks, not a weekend.
+          Picks are tracked at a flat one-unit stake at the model&apos;s fair odds and settled after the match from the
+          official 90-minute score published by football-data.org (cancelled matches, and matches postponed for more
+          than 48 hours, are void). The ledger is public and read-only; only the site operator can add or settle
+          entries. Small samples are noisy: judge the model over hundreds of picks, not a weekend.
+        </p>
+        <p>
+          Every live Daily Top-5 and Safe Weekly slip is archived exactly as published and graded the same way, so the
+          Recent Graded Slips section on the Betslips page shows losing slips as well as winning ones.
         </p>
       </LegalSection>
 

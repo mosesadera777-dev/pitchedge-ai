@@ -19,13 +19,13 @@ the model's real hit rate is always visible.
 | --- | --- |
 | **Fixtures dashboard** | Upcoming 7-day fixtures grouped by local day, with search, league, date and signal-tier filters. |
 | **Prediction breakdown** | Probability split, model pick, confidence, expected goals, fair odds, key factors, form and season trends side by side. |
-| **Value check** | Enter a bookmaker's odds to see expected value and a quarter-Kelly stake against your bankroll. |
+| **+EV edge calculator** | On every fixture card and in the match drawer, **Compare Bookmaker Odds (+EV Edge)**: pick an outcome (model pick, home, draw or away), type decimal odds such as `2.15`, and instantly see the bookmaker's implied probability, PitchEdge AI's calibrated probability, the edge in points and a **+EV / −EV** badge (plus fair odds and a quarter-Kelly stake in the drawer). Runs entirely in the browser — no API calls. |
 | **Player props** | Anytime goalscorer, 1+ shot on target, assist and card probabilities with expected minutes and season form for every upcoming fixture — live from API-Football when `API_FOOTBALL_KEY` is set. |
-| **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. |
+| **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. With a database, every live slip is **archived and auto-graded** — a public **Recent Graded Slips** section shows past slips with hit counts (e.g. `4/5 legs hit`), final scores and per-leg results. |
 | **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Each leg is tagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **DOUBLE CHANCE COVER**, covers are allocated optimally, and the ticket can be copied or downloaded. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
 | **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles. |
-| **Track record** | Save picks to Postgres, settle them as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
+| **Track record** | Save picks to Postgres, settle them **automatically from official football-data.org full-time scores** (admin **Auto-Settle Finished Matches** button) or manually as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
 | **Admin auth** | Public read-only site; a password-protected admin session unlocks saving, settling and deleting picks. |
 | **SEO & sharing** | Per-page titles and descriptions, canonical URLs, OpenGraph / Twitter cards with a 1200×630 image, `robots.txt` and `sitemap.xml`. |
 | **Trust pages** | Methodology, Privacy Policy and Terms of Use, linked from the footer next to the responsible-gambling disclaimer. |
@@ -60,6 +60,8 @@ app/
     auth/login|logout|session   admin session cookie (rate-limited, CSRF-checked)
     players/route.ts     GET  player prop projections (live → demo fallback), CDN-cached
     slips/route.ts       GET  frozen daily + weekly slips, CDN-cached
+    slips/archive        GET  public archive of past slips with graded legs (shared-cache, 2 min)
+    settle/auto          POST admin only: auto-settle pending picks + grade archived slips
     jackpots/slate       GET  ?size=13..17 weekend slate from upcoming fixtures
     jackpots/analyze     POST public, same-origin, rate-limited, validated jackpot analysis
     health/route.ts      GET  which services are configured (booleans only)
@@ -79,6 +81,8 @@ src/
     shared-cache.ts      process-wide layered cache (memory → Cache API → optional KV)
     site.ts              canonical URL + per-page metadata (OpenGraph, Twitter)
     track-record.ts      validation, P/L, hit-rate/ROI aggregation (pure, tested)
+    settlement.ts        pick-text parsing, 1X2 / DC / DNB / O-U / BTTS grading, void rules (pure, tested)
+    settlement-service.ts auto-settlement, slip archiving + throttled grading (server-only)
     demo-data.ts         seeded sample tables + fixtures
     db.ts                Neon client + schema-missing detection (server-only)
     auth.ts              JWT sessions (jose/HS256), constant-time password check
@@ -145,8 +149,28 @@ Lineups and injuries are not known in advance, so every projection assumes the p
   doubles × triples) to maximise the probability that the whole ticket is correct. A Poisson-binomial
   distribution gives P(≥ N, N−1, N−2, N−3 correct).
 
-"Fair odds" are simply `100 / pick probability`. They are not bookmaker prices. Use the value check
-in the match drawer to compare them with real odds.
+### Automated settlement and the slip archive
+
+- **Grading.** Picks and slip legs are graded on the official **90-minute** score from football-data.org
+  (`regularTime` when a match went to extra time, otherwise `fullTime`). Supported markets: 1X2, double chance
+  (1X / X2 / 12), draw no bet (draw = void), over/under on half and whole lines (whole-line exact = void) and both
+  teams to score. The model's own wording (`"Arsenal to win"`, `"Arsenal win or draw"`) is parsed against the stored
+  `Home vs Away` label; anything ambiguous is left **pending for manual settlement** rather than guessed.
+- **Void rules.** Cancelled → void. Postponed / suspended, or moved more than 48 h from the original kick-off →
+  void once 48 h have passed. An archived leg with no published result a week after kick-off → void.
+- **Auto-settle.** `POST /api/settle/auto` (admin, same-origin, rate-limited) reads up to 100 pending picks whose
+  kick-off was at least 115 minutes ago, fetches their results in batches of 25 via `/matches?ids=` (one upstream
+  request per batch, cached for 2 minutes) and updates only rows that are still `PENDING`, so a manual settlement is
+  never overwritten. P/L is computed server-side. Demo picks and unparseable wording are reported back. Manual
+  Won / Lost / Void buttons remain as the fallback.
+- **Slip archive.** The first time a live slip is generated for a UTC day / ISO week it is inserted into
+  `slip_snapshots`; if another instance archived one first, that snapshot is served instead, so the archive and
+  the page always match. Demo, fallback and empty slips are never archived. Pending slips are graded lazily when
+  the public archive is read — each slip is claimed atomically and re-checked at most every 15 minutes, and the
+  archive response itself is shared-cached for 2 minutes — or immediately by the admin auto-settle action.
+
+"Fair odds" are simply `100 / pick probability`. They are not bookmaker prices. Use the +EV edge calculator
+on a fixture card or in the match drawer to compare them with real odds.
 
 ## Getting started
 
@@ -193,12 +217,17 @@ and the site is read-only. `.env*` and `.dev.vars*` files are git-ignored; only 
    You can also paste `db/schema.sql` into the Neon SQL editor. If you're upgrading from v0.1, this adds the
    `match_id`, `kickoff` and `settled_at` columns plus a unique index that prevents duplicate saves.
 
+   **Upgrading to v0.6:** re-run the same file. It adds the `slip_snapshots` table (the public slip archive) and a
+   partial index for pending picks. Nothing existing is altered or dropped. No new environment variables are needed:
+   auto-settlement uses `FOOTBALL_DATA_API_KEY` and `DATABASE_URL`, and the archive appears on `/betslips` as soon
+   as the table exists.
+
 ## Security
 
 | Control | Implementation |
 | --- | --- |
 | **Admin sessions** | `POST /api/auth/login` checks `ADMIN_PASSWORD` with a constant-time comparison (SHA-256 both sides, XOR compare) and issues a 12-hour HS256 JWT (`jose`) in a `pe_session` cookie: `HttpOnly; Secure; SameSite=Lax; Path=/`. |
-| **Authorization** | Every `POST`/`PATCH`/`DELETE` on `/api/history` runs `guardWrite`: auth configured → same-origin → valid session → rate limit, *before* the body is read or the DB is touched. Read-only pages and `GET` endpoints stay public. Write buttons are hidden or locked for signed-out visitors. |
+| **Authorization** | Every `POST`/`PATCH`/`DELETE` on `/api/history`, and `POST /api/settle/auto`, runs `guardWrite`: auth configured → same-origin → valid session → rate limit, *before* the body is read or the DB is touched. Read-only pages and `GET` endpoints stay public. Write buttons are hidden or locked for signed-out visitors. |
 | **CSRF** | State-changing routes require an `Origin` header that matches the site (or `Sec-Fetch-Site: same-origin`), on top of `SameSite=Lax` cookies. Requests with no provenance are rejected. |
 | **Input hardening** | `Content-Type: application/json` enforced (415); body size capped while streaming (413: 1 KB login, 4 KB create, 512 B settle, no body on delete); strict schemas that reject unknown keys and wrong types (400); ids are bounded positive integers. |
 | **Rate limiting** | Login: 5/min per IP. Writes: 30/min per IP. Uses Cloudflare's native Rate Limiting bindings on Workers, with an in-memory fallback (best-effort, per instance) elsewhere. Returns `429` + `Retry-After`. |
@@ -309,6 +338,8 @@ makes it useful as a health check.
 | `POST /api/history` 🔒 | Save a pick. `201` created, `409` already tracked. |
 | `PATCH /api/history` 🔒 | `{ id, result: "PENDING" \| "WON" \| "LOST" \| "VOID" }`. P/L is computed server-side. |
 | `DELETE /api/history?id=` 🔒 | Remove a pick. |
+| `POST /api/settle/auto` 🔒 | No body. Settles finished pending picks from official scores and grades archived slips. Returns `{ checked, won, lost, void, stillPending, settled[], needsManual[], slips: { checked, graded } }`. `502` / `503` if football-data.org is unavailable or rate-limited. |
+| `GET /api/slips/archive` | `{ configured, generatedAt, slips[], summary: { daily, weekly } }`: recent archived slips (14 daily, 8 weekly) with per-leg `result` and `finalScore`, and a `tally` per slip. |
 | `POST /api/auth/login` | `{ password }` → sets the session cookie. `401` wrong password, `429` rate-limited. |
 | `POST /api/auth/logout` | Clears the session cookie. |
 | `GET /api/auth/session` | `{ authenticated, authConfigured }` |
@@ -322,7 +353,9 @@ Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong co
 
 - **Single admin.** Auth is one shared admin password, which suits a personal deployment. Multi-user accounts
   would need a user table or an identity provider (e.g. Cloudflare Access, Auth.js).
-- **Manual settlement.** Picks are settled by hand. Auto-settling from final scores is a natural next step.
+- **Settlement coverage.** Auto-settlement covers picks on football-data.org fixtures with 1X2, double chance,
+  draw no bet, half/whole-line totals and BTTS wording. Asian quarter lines, correct scores and demo picks are
+  settled manually.
 - **Player props** use season-level leaderboards (about 20 players per board per league), so squad players outside
   the leaders aren't projected. They also don't know lineups or injuries.
 - The model uses season aggregates only: no injuries, lineups or market odds. Treat outputs accordingly.
