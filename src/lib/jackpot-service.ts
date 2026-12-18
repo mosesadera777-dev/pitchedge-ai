@@ -11,7 +11,7 @@ import {
   type ProbabilitySource,
   type Probs,
 } from "./jackpot";
-import { edgeScore, fixtureModel, partialModel, type FixtureModel } from "./jackpot-model";
+import { edgeScore, fixtureModel, partialModel, type FixtureModel, type HeadToHead } from "./jackpot-model";
 import { LEAGUES, TABLE_COMPETITIONS } from "./leagues";
 import { getOddsApiClient, loadLiveOdds, type LeagueHint, type LiveOddsMatch } from "./live-odds-service";
 import type { OddsApiClient } from "./odds-api";
@@ -26,6 +26,7 @@ import {
   seasonsFor,
   type LoadedTable,
   type LookupResult,
+  type ResolvedTeam,
   type TeamResolver,
 } from "./team-data-service";
 import type { DataSource, FootballMatch } from "../types/football";
@@ -154,11 +155,11 @@ function marketWeight(source: "live" | "user", bookmakers: number): number {
   return source === "live" && bookmakers >= 3 ? 0.6 : 0.5;
 }
 
-function leagueHints(match: FootballMatch | undefined, ...teams: LookupResult[]): LeagueHint[] {
+function leagueHints(match: FootballMatch | undefined, ...teams: Array<LookupResult | null>): LeagueHint[] {
   const hints: LeagueHint[] = [];
   if (match) hints.push({ code: match.leagueCode, name: match.league });
   for (const t of teams) {
-    if (!t.team) continue;
+    if (!t?.team) continue;
     const p = t.team.profile;
     const code = TABLE_COMPETITIONS.find((l) => l.name === p.league && l.country === p.country)?.code;
     hints.push({ code, name: p.league, country: p.country });
@@ -181,36 +182,58 @@ export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}
       ...seasonsFor(now),
     });
 
-  // Pass 1: resolve every team (football-data.org tables, then API-Football).
-  const resolved: Array<{ home: LookupResult; away: LookupResult; match?: FootballMatch }> = [];
-  for (const f of req.fixtures) {
-    const home = await resolver.resolve(f.home);
-    const away = await resolver.resolve(f.away, home.team?.profile.country ?? null);
-    resolved.push({ home, away, match: findMatch(matches.matches, f.home, f.away) });
-  }
+  // Pass 1: football-data.org tables only (free, no upstream calls).
+  const found = (team: ResolvedTeam | null): LookupResult | null => (team ? { team } : null);
+  const local = req.fixtures.map((f) => ({
+    home: found(resolver.fromTables(f.home)),
+    away: found(resolver.fromTables(f.away)),
+    match: findMatch(matches.matches, f.home, f.away),
+  }));
 
-  // Pass 2: head-to-head where both sides have API-Football ids, while budget remains.
-  const h2h = await Promise.all(
-    resolved.map(async ({ home, away }) => {
-      const h = home.team?.apiFootballId;
-      const a = away.team?.apiFootballId;
-      return h && a ? resolver.headToHead(h, a) : null;
-    })
-  );
-
-  // Live 1X2 odds from The Odds API for fixtures without pasted odds (never in demo mode).
+  // Pass 2: live 1X2 odds from The Odds API for fixtures without pasted odds (never in demo
+  // mode), located from the fixture list, the teams' tables, or a lower-division search.
   const oddsClient = deps.odds !== undefined ? deps.odds : matches.source === "live" ? getOddsApiClient() : null;
   const needOdds = req.fixtures.map((f, i) => (f.odds ? null : i)).filter((i): i is number => i !== null);
   const liveOdds =
     matches.source === "live" || deps.odds
       ? await loadLiveOdds(
-          needOdds.map((i) => ({ home: req.fixtures[i].home, away: req.fixtures[i].away, leagues: leagueHints(resolved[i].match, resolved[i].home, resolved[i].away) })),
+          needOdds.map((i) => ({
+            home: req.fixtures[i].home,
+            away: req.fixtures[i].away,
+            leagues: leagueHints(local[i].match, local[i].home, local[i].away),
+          })),
           oddsClient,
           now
         )
       : null;
   const liveFor: Array<LiveOddsMatch | null> = req.fixtures.map(() => null);
   needOdds.forEach((fixtureIndex, j) => (liveFor[fixtureIndex] = liveOdds?.matches[j] ?? null));
+
+  // Pass 3: API-Football for teams the tables don't have. API-Football's free plan allows
+  // 10 requests/minute, so legs with no market price are looked up first and may wait
+  // (briefly) for a slot; legs the bookmakers already price only use slots that are free
+  // right now. Nothing is sent that would hit the per-minute limit.
+  const resolved: Array<{ home: LookupResult; away: LookupResult; match?: FootballMatch }> = local.map((l) => ({
+    home: l.home ?? { team: null, gap: "" },
+    away: l.away ?? { team: null, gap: "" },
+    match: l.match,
+  }));
+  const priced = (i: number) => Boolean(req.fixtures[i].odds || liveFor[i]);
+  const order = [...req.fixtures.keys()].sort((a, b) => Number(priced(a)) - Number(priced(b)) || a - b);
+  for (const i of order) {
+    const f = req.fixtures[i];
+    const opts = { wait: !priced(i) };
+    if (!local[i].home) resolved[i].home = await resolver.resolve(f.home, local[i].away?.team?.profile.country ?? null, opts);
+    if (!local[i].away) resolved[i].away = await resolver.resolve(f.away, resolved[i].home.team?.profile.country ?? null, opts);
+  }
+
+  // Pass 4: head-to-head where both sides have API-Football ids, using spare slots only.
+  const h2h: Array<HeadToHead | null> = [];
+  for (const { home, away } of resolved) {
+    const h = home.team?.apiFootballId;
+    const a = away.team?.apiFootballId;
+    h2h.push(h && a ? await resolver.headToHead(h, a) : null);
+  }
 
   const gaps: string[] = [];
   const legs: JackpotLegInput[] = req.fixtures.map((f, i) => {
@@ -291,6 +314,13 @@ export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}
   );
   const uniqueGaps = [...new Set(gaps)];
   if (uniqueGaps.length) notes.push(`Missing data: ${uniqueGaps.slice(0, 4).join("; ")}${uniqueGaps.length > 4 ? ` (+${uniqueGaps.length - 4} more)` : ""}.`);
+  const deferred = resolver.deferredLookups?.() ?? 0;
+  if (deferred) {
+    notes.push(
+      `${deferred} team lookup${deferred === 1 ? " was" : "s were"} deferred to stay within API-Football's 10 requests/minute free limit` +
+        " (legs already priced by live odds are looked up last). Run the analysis again in a minute to add them from cache."
+    );
+  }
   const liveCount = legs.filter((l) => l.marketSource === "live").length;
   if (liveOdds && !liveOdds.unavailable && needOdds.length) {
     notes.push(`Live market odds (The Odds API) matched for ${liveCount}/${needOdds.length} leg${needOdds.length === 1 ? "" : "s"} without pasted odds.`);

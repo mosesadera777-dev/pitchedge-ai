@@ -120,7 +120,18 @@ export function projectPlayer(stats: PlayerSeasonStats, ctx: FixtureContext): Pr
 const STOP_WORDS = new Set([
   "fc", "cf", "afc", "ac", "sc", "ssc", "as", "ss", "us", "ogc", "rc", "rcd", "club", "de", "del", "la",
   "calcio", "sv", "vfb", "vfl", "tsg", "fsv", "bc", "sad", "cd", "ud", "sd", "ca", "1", "football", "the",
+  // "Albacete Balompié", "Real Betis Balompié": the suffix only means "football club".
+  "balompie",
 ]);
+
+/**
+ * Suffixes that some providers drop ("Colchester United" / "Colchester", "Fleetwood Town" /
+ * "Fleetwood"). Only used for whole-name equality via {@link teamNameCore}, never for
+ * containment, so "Manchester United" can't match "Manchester City".
+ */
+const CLUB_SUFFIXES = new Set(["united", "utd", "town"]);
+/** Cities with two clubs where one drops a suffix (Dundee FC / Dundee United): no core matching. */
+const AMBIGUOUS_CORES = new Set(["dundee", "sheffield", "manchester"]);
 
 /** Canonical names for clubs whose names differ entirely between providers. */
 const ALIASES: Record<string, string> = {
@@ -157,13 +168,30 @@ export function normalizeTeamName(name: string): string {
   return ALIASES[base] ?? base;
 }
 
+export const isClubSuffix = (word: string) => CLUB_SUFFIXES.has(word.toLowerCase());
+
+/** Normalised name without trailing club suffixes ("colchester united" → "colchester"). */
+export function teamNameCore(name: string): string {
+  const words = normalizeTeamName(name).split(" ").filter(Boolean);
+  while (words.length > 1 && CLUB_SUFFIXES.has(words[words.length - 1])) words.pop();
+  return words.join(" ");
+}
+
+/** True when two names only differ by a club suffix ("Fleetwood Town" / "Fleetwood"). */
+export function teamCoresMatch(a: string, b: string): boolean {
+  const x = teamNameCore(a);
+  return x.length >= 4 && x === teamNameCore(b) && !AMBIGUOUS_CORES.has(x);
+}
+
 /** True when two provider names refer to the same club. */
 export function teamNamesMatch(a: string, b: string): boolean {
   const x = normalizeTeamName(a);
   const y = normalizeTeamName(b);
   if (!x || !y) return false;
-  if (x === y) return true;
+  if (x === y || teamCoresMatch(a, b)) return true;
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
+  // A bare city shared by two clubs ("Dundee" vs "Dundee United") is never a containment match.
+  if (AMBIGUOUS_CORES.has(short)) return false;
   // Whole-word containment only ("brighton" ⊂ "brighton hove albion"), never substrings.
   return short.length >= 4 && ` ${long} `.includes(` ${short} `);
 }

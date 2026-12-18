@@ -1,4 +1,4 @@
-import { normalizePosition, normalizeTeamName, teamNamesMatch } from "./player-props";
+import { isClubSuffix, normalizePosition, normalizeTeamName, teamCoresMatch, teamNamesMatch } from "./player-props";
 import type { LayeredCache } from "./edge-cache";
 import type { FormResult, PlayerSeasonStats, TeamStrength } from "../types/football";
 
@@ -160,7 +160,13 @@ export function teamSearchTerm(name: string): string | null {
     .replace(/[^A-Za-z0-9 ]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return term.length >= 3 ? term.slice(0, 40) : null;
+  // Search on the distinctive part: "1. FC Magdeburg" → "Magdeburg", "Albacete Balompié" →
+  // "Albacete", "Colchester United" → "Colchester". chooseTeam still ranks by the full name.
+  const words = term.split(" ").filter((w) => normalizeTeamName(w) !== "");
+  while (words.length > 1 && isClubSuffix(words[words.length - 1])) words.pop();
+  const core = words.join(" ");
+  const best = core.length >= 3 ? core : term;
+  return best.length >= 3 ? best.slice(0, 40) : null;
 }
 
 /**
@@ -175,7 +181,7 @@ export function chooseTeam(entries: RawTeamSearchEntry[], name: string, countryH
     );
   const target = normalizeTeamName(name);
   const rank = (t: { name: string; country?: string }) =>
-    (normalizeTeamName(t.name) === target ? 2 : teamNamesMatch(t.name, name) ? 1 : 0) +
+    (normalizeTeamName(t.name) === target ? 2 : teamCoresMatch(t.name, name) ? 1.5 : teamNamesMatch(t.name, name) ? 1 : 0) +
     (countryHint && t.country === countryHint ? 0.5 : 0);
   const best = clubs.map((t) => ({ t, r: rank(t) })).filter((x) => x.r >= 1).sort((a, b) => b.r - a.r)[0];
   return best ? { id: best.t.id, name: best.t.name, country: best.t.country ?? null } : null;
@@ -465,7 +471,14 @@ export function createApiFootballClient(deps: ApiFootballDeps) {
     });
   }
 
-  return { call, leaderboard, leagueStats, readQuota };
+  /** Milliseconds until a per-minute slot is free (0 = a call can go now). */
+  function minuteWaitMs(): number {
+    const t = now();
+    while (recentCalls.length && recentCalls[0] <= t - 60_000) recentCalls.shift();
+    return recentCalls.length < minuteBudget ? 0 : recentCalls[0] + 60_000 - t + 50;
+  }
+
+  return { call, leaderboard, leagueStats, readQuota, minuteWaitMs };
 }
 
 export type ApiFootballClient = ReturnType<typeof createApiFootballClient>;

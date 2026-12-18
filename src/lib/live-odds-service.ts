@@ -111,15 +111,29 @@ export async function loadLiveOdds(
   };
   fixtures.forEach((_, i) => tryMatch(i, [...candidates[i], ...events.keys()]));
 
-  // Unknown leagues: look through lower divisions, one competition at a time, within the cap.
-  const unknown = () => fixtures.map((_, i) => i).filter((i) => !results[i] && candidates[i].length === 0);
-  const discovery = DISCOVERY_SPORTS.filter((k) => titles.has(k) && !events.has(k));
+  // Not found where expected (or league unknown): search the lower divisions. Competitions
+  // already in the cache are free, so all of those are checked first; then uncached ones are
+  // fetched one at a time, the fixtures' own countries first, within the per-analysis cap.
+  const unmatched = () => fixtures.map((_, i) => i).filter((i) => !results[i]);
+  const discovery = DISCOVERY_SPORTS.filter((d) => titles.has(d.key) && !events.has(d.key));
+  for (const d of discovery) {
+    if (!unmatched().length) break;
+    const cached = await client.cachedOdds(d.key);
+    if (!cached) continue;
+    events.set(d.key, cached);
+    for (const i of unmatched()) tryMatch(i, [d.key]);
+  }
+  const countries = () => new Set(unmatched().flatMap((i) => fixtures[i].leagues.map((l) => l.country).filter(Boolean)));
   let budget = maxSports - first.length;
-  while (unknown().length && budget > 0 && discovery.length) {
-    const key = discovery.shift()!;
+  while (unmatched().length && budget > 0) {
+    const wantedCountries = countries();
+    const next =
+      discovery.find((d) => !events.has(d.key) && wantedCountries.has(d.country)) ?? discovery.find((d) => !events.has(d.key));
+    if (!next) break;
     budget--;
-    await fetchSports([key]);
-    for (const i of unknown()) tryMatch(i, [key]);
+    await fetchSports([next.key]);
+    if (!events.has(next.key)) events.set(next.key, { events: [], stale: false }); // failed: don't retry it here
+    for (const i of unmatched()) tryMatch(i, [next.key]);
   }
 
   return { matches: results, failures: [...new Set(failures)], sportsFetched: [...events.keys()] };
