@@ -275,6 +275,7 @@ export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}
       dataSources,
       dataGaps,
       ...(market ? { marketProbs: market, marketOdds, marketSource, bookmakers } : {}),
+      ...(marketSource === "live" && live?.movement ? { marketMove: live.movement } : {}),
       ...(model?.expectedGoals ? { expectedGoals: model.expectedGoals } : {}),
     };
 

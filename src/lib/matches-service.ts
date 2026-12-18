@@ -7,13 +7,15 @@ import {
   mapStatus,
   type RawFixture,
 } from "./football-data";
-import { predictScoreline, type DixonColesFit } from "./dixon-coles";
+import { fixtureForecast, type LeagueModel } from "./forecast";
 import { TABLE_COMPETITION_CODES } from "./leagues";
-import { calibrate, type Calibration } from "./model-evaluation";
-import { MIN_WEIGHTED_GAMES, getCalibration, getLeagueFit, getLeagueResults } from "./model-service";
+import { restBefore } from "./match-context";
+import type { ModelDecision } from "./model-evaluation";
+import { MIN_WEIGHTED_GAMES, getLeagueModel, getLeagueResults, getModelDecision } from "./model-service";
 import { predictFromScoreline, predictMatch, strengthFromStanding } from "./prediction";
 import { getCompetitionTables } from "./standings-service";
 import type { FootballMatch, MatchesResponse, TeamStrength } from "../types/football";
+import type { SeasonResult } from "./football-data";
 
 const FIXTURE_WINDOW_DAYS = 7;
 const MAX_FIXTURES = 60;
@@ -21,39 +23,53 @@ const MAX_FIXTURES = 60;
 /** Uncached season-results loads one /matches request may trigger (football-data.org: 10/min). */
 const RESULTS_LOADS_PER_REQUEST = 2;
 
-/** Dixon-Coles when both teams have enough (time-weighted) games in the league fit. */
-function scorelinePrediction(m: RawFixture, homeName: string, awayName: string, fit: DixonColesFit | undefined, calibration: Calibration | null, home?: TeamStrength, away?: TeamStrength) {
+interface ModelContext {
+  model: LeagueModel;
+  decision: ModelDecision;
+  results: SeasonResult[];
+  /** Every fixture in the window (all competitions), for rest days. */
+  schedule: Array<{ date: string; homeId?: number; awayId?: number }>;
+}
+
+/** Dixon-Coles (+ rest, Elo, calibration as adopted) when both teams have enough games in the fit. */
+function scorelinePrediction(m: RawFixture, homeName: string, awayName: string, ctx: ModelContext | undefined, home?: TeamStrength, away?: TeamStrength) {
   const h = m.homeTeam?.id;
   const a = m.awayTeam?.id;
-  if (!fit || !h || !a) return null;
+  if (!ctx || !h || !a) return null;
+  const { fit } = ctx.model;
   if ((fit.weightedGames[h] ?? 0) < MIN_WEIGHTED_GAMES || (fit.weightedGames[a] ?? 0) < MIN_WEIGHTED_GAMES) return null;
-  const sc = predictScoreline(fit, h, a);
-  if (!sc) return null;
+  const rest = {
+    home: restBefore(h, m.utcDate, ctx.results, ctx.schedule),
+    away: restBefore(a, m.utcDate, ctx.results, ctx.schedule),
+  };
+  const f = fixtureForecast(ctx.model, ctx.decision, h, a, rest, { home: homeName, away: awayName });
+  if (!f) return null;
   return predictFromScoreline(
     homeName,
     awayName,
     {
-      ...sc,
-      probs: calibration ? calibrate(sc.probs, calibration) : sc.probs,
+      ...f.scoreline,
+      probs: f.probs,
       homeAttack: fit.attack[h],
       homeDefence: fit.defence[h],
       awayAttack: fit.attack[a],
       awayDefence: fit.defence[a],
       homeAdvantage: fit.homeAdvantage,
-      calibrated: Boolean(calibration),
+      calibrated: Boolean(ctx.decision.calibration.adopted),
+      context: f.context,
     },
     home,
     away
   );
 }
 
-function toMatch(m: RawFixture, strengths: Map<number, TeamStrength>, fit?: DixonColesFit, calibration: Calibration | null = null): FootballMatch {
+function toMatch(m: RawFixture, strengths: Map<number, TeamStrength>, ctx?: ModelContext): FootballMatch {
   const homeName = m.homeTeam?.shortName || m.homeTeam?.name || "Home";
   const awayName = m.awayTeam?.shortName || m.awayTeam?.name || "Away";
   const home = m.homeTeam?.id ? strengths.get(m.homeTeam.id) : undefined;
   const away = m.awayTeam?.id ? strengths.get(m.awayTeam.id) : undefined;
   const prediction =
-    scorelinePrediction(m, homeName, awayName, fit, calibration, home, away) ?? { ...predictMatch(homeName, awayName, home, away), model: "ratings" as const };
+    scorelinePrediction(m, homeName, awayName, ctx, home, away) ?? { ...predictMatch(homeName, awayName, home, away), model: "ratings" as const };
   const status = mapStatus(m.status);
   const referee = m.referees?.find((r) => r.type === "REFEREE") ?? m.referees?.[0];
 
@@ -117,18 +133,19 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
       for (const row of t?.table ?? []) strengths.set(row.team.id, strengthFromStanding(row));
     }
 
-    // Dixon-Coles fits from cached season results; leagues not loaded yet use the ratings model.
+    // League models from cached season results; leagues not loaded yet use the ratings model.
     const budget = { remaining: RESULTS_LOADS_PER_REQUEST };
-    const fits = new Map<string, DixonColesFit>();
+    const decision = await getModelDecision();
+    const schedule = fixtures.map((f) => ({ date: f.utcDate, homeId: f.homeTeam?.id, awayId: f.awayTeam?.id }));
+    const contexts = new Map<string, ModelContext>();
     for (const code of codes) {
       const results = await getLeagueResults(code, budget);
-      const fit = results ? getLeagueFit(code, results) : null;
-      if (fit) fits.set(code, fit);
+      const model = results ? getLeagueModel(code, results) : null;
+      if (results && model) contexts.set(code, { model, decision, results, schedule });
     }
-    const calibration = await getCalibration();
 
     const matches = fixtures
-      .map((f) => toMatch(f, strengths, fits.get(f.competition?.code ?? ""), calibration))
+      .map((f) => toMatch(f, strengths, contexts.get(f.competition?.code ?? "")))
       .sort((a, b) => a.kickoff.localeCompare(b.kickoff))
       .slice(0, MAX_FIXTURES);
 

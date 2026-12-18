@@ -12,7 +12,7 @@ import {
   applyIsotonic,
   brier,
   calibrate,
-  decideCalibration,
+  decideModel,
   fitIsotonic,
   logLoss,
   reliability,
@@ -182,17 +182,19 @@ describe("isotonic calibration", () => {
       date: new Date(Date.UTC(2025, 0, 1) + i * 3_600_000).toISOString(),
       outcome: r() < 0.5 ? "home" : r() < 0.5 ? "draw" : "away",
       model: { home: 0.8, draw: 0.1, away: 0.1 },
+      modelRest: { home: 0.8, draw: 0.1, away: 0.1 },
+      elo: { home: 0.8, draw: 0.1, away: 0.1 },
       baseline: { home: 0.45, draw: 0.27, away: 0.28 },
       baseRate: { home: 0.45, draw: 0.27, away: 0.28 },
     }));
-    const d = decideCalibration(over);
+    const d = decideModel(over).calibration;
     expect(d.adopted).toBe(true);
     expect(d.holdout!.calibrated).toBeLessThan(d.holdout!.raw);
     const fixed = calibrate({ home: 0.8, draw: 0.1, away: 0.1 }, d.calibration!);
     expect(fixed.home).toBeLessThan(0.65);
     expect(fixed.home + fixed.draw + fixed.away).toBeCloseTo(1, 10);
 
-    expect(decideCalibration(over.slice(0, 50)).adopted).toBe(false);
+    expect(decideModel(over.slice(0, 50)).calibration.adopted).toBe(false);
   });
 
   it("reports reliability by confidence band", () => {

@@ -124,14 +124,24 @@ viewer's own timezone.
 5. **Validation.** A strict walk-forward backtest refits weekly using only earlier results and reports log-loss,
    Brier score and how often the favourite won, against the previous ratings model and naive base rates, per league
    (`GET /api/model/accuracy`, Analytics page).
-6. **Calibration.** Isotonic regression fitted on the backtest is applied only if it lowers log-loss on the most
-   recent 30% of backtest predictions when fitted on the earlier 70%.
-7. **Reasons.** Each pick lists up to 3 reasons with the numbers behind them (expected goals, attack/defence
-   multipliers, table, likeliest score).
+6. **Rest days (v2.1).** Days since each team's previous match come from league results plus every fixture in the
+   7-day window (all competitions). A side on fewer than 4 days' rest has its expected goals scored and conceded
+   scaled by factors fitted against the Dixon-Coles expectation (shrunk with 25 pseudo-goals toward no effect).
+7. **Elo (v2.1).** Margin-weighted Elo (K 20, home +65) is run through the same results, and its rating gap is
+   turned into 1X2 probabilities with an ordered-logit link fitted by maximum likelihood. The forecast can be a
+   linear blend of Dixon-Coles and Elo at a weight of 0, 20, 35 or 50%.
+8. **Decision and calibration.** On the pooled backtest (time split: earlier 70% to choose, most recent 30% to
+   verify) the rest adjustment is adopted only if it lowers held-out log-loss by ≥ 0.001, then the Elo weight is
+   chosen on the earlier part and kept only if it lowers held-out log-loss by ≥ 0.001, then isotonic calibration of
+   that combined forecast is applied only if it lowers held-out log-loss by ≥ 0.002. The decision is cached for 24 h
+   and shown on the Analytics page; until 300 backtest predictions exist, the plain Dixon-Coles forecast is used.
+9. **Reasons.** Each pick lists up to 3 goals-based reasons with the numbers behind them (expected goals,
+   attack/defence multipliers, table, likeliest score), plus a rest line when one side is short of rest and an Elo
+   line when Elo is blended in and rates one side 50+ points stronger.
 
 Results are cached for 12 hours (7 days stale); one `/api/matches` request loads at most 2 uncached leagues and the
 accuracy endpoint at most 3, so football-data.org's 10 requests/minute is respected. Backtests cost about 0.2–0.3 s of
-CPU per league and are cached for 24 hours (the Workers paid plan's CPU limit is comfortably above this; the free
+CPU per league (about 0.35 s with the v2.1 rest and Elo fits) and are cached for 24 hours (the Workers paid plan's CPU limit is comfortably above this; the free
 plan's 10 ms is not). This is goals-based expected goals, not shot-level xG.
 
 **Ratings model (fallback** for leagues whose results aren't loaded yet, demo mode, and teams with fewer than 4
@@ -191,6 +201,11 @@ Lineups and injuries are not known in advance, so every projection assumes the p
   fetches at most 6 leagues, teams whose league is unknown are searched for in the lower divisions within that cap,
   and calls stop while 40 or fewer of the month's credits remain. Every bookmaker's 1X2 is de-vigged (`1/odds`,
   normalised to 100%) and averaged. Demo mode never calls it.
+- **Jackpot odds movement.** The first fresh consensus seen for each event is stored in the shared cache until a day
+  after kickoff (at most 14 days). Later analyses compare against it; a move of 5 pts or more on any outcome adds a
+  **MOVED** chip and a "Market move" reason (possible team news). It is information only and never changes
+  probabilities or the pick, because we have no labelled history showing it improves them. Movement is measured
+  from when PitchEdge first saw the match, not the bookmakers' true opening price.
 - **Jackpot team data.** Each team is looked up, in order:
   1. **football-data.org tables** for PL, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie, Primeira Liga,
      Championship and Brasileirão (overall, home-only and away-only tables; shared-cached for an hour);
@@ -427,8 +442,8 @@ Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong co
   settled manually.
 - **Player props** use season-level leaderboards (about 20 players per board per league), so squad players outside
   the leaders aren't projected. They also don't know lineups or injuries.
-- The match model uses goals only (no shot-level xG, injuries, lineups or rest days) and doesn't model cups or
-  European games. Roadmap: Elo blended with Dixon-Coles, rest days and odds movement (phase 2); injuries and
+- The match model uses goals only (no shot-level xG, injuries or lineups) and is fitted per domestic league; cup and
+  European games only count towards rest days when they fall in the 7-day fixture window. Roadmap: injuries and
   lineups for featured fixtures within the API-Football quota (phase 3); shot-level xG and a gradient-boosted
   layer only with a paid data feed and enough labelled history.
 

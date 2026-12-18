@@ -11,13 +11,14 @@ const pct = (v: number) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : "�
 /** Green when the scoreline model beats the comparison (lower is better). */
 const tone = (model: number, other: number) => (model < other ? "text-emerald-300" : "text-amber-300");
 
-function Row({ label, n, model, baseline, baseRate, strong }: { label: string; n: number; model: Scores; baseline: Scores; baseRate: Scores; strong?: boolean }) {
+function Row({ label, n, model, baseline, baseRate, elo, strong }: { label: string; n: number; model: Scores; baseline: Scores; baseRate: Scores; elo?: Scores; strong?: boolean }) {
   return (
     <tr className={`border-b border-slate-800/40 last:border-0 ${strong ? "font-semibold" : ""}`}>
       <td className="py-2 text-slate-200">{label}</td>
       <td className="py-2 text-right text-slate-400">{n}</td>
       <td className={`py-2 text-right ${tone(model.logLoss, baseline.logLoss)}`}>{f3(model.logLoss)}</td>
       <td className="py-2 text-right text-slate-400">{f3(baseline.logLoss)}</td>
+      <td className="hidden py-2 text-right text-slate-400 md:table-cell">{elo ? f3(elo.logLoss) : "—"}</td>
       <td className="hidden py-2 text-right text-slate-500 sm:table-cell">{f3(baseRate.logLoss)}</td>
       <td className={`py-2 text-right ${tone(model.brier, baseline.brier)}`}>{f3(model.brier)}</td>
       <td className="hidden py-2 text-right text-slate-400 sm:table-cell">{f3(baseline.brier)}</td>
@@ -61,6 +62,7 @@ export default function ModelAccuracy() {
                       <th scope="col" className="py-2 text-right font-medium">Matches</th>
                       <th scope="col" className="py-2 text-right font-medium">Log-loss</th>
                       <th scope="col" className="py-2 text-right font-medium">Old</th>
+                      <th scope="col" className="hidden py-2 text-right font-medium md:table-cell">Elo</th>
                       <th scope="col" className="hidden py-2 text-right font-medium sm:table-cell">Base rate</th>
                       <th scope="col" className="py-2 text-right font-medium">Brier</th>
                       <th scope="col" className="hidden py-2 text-right font-medium sm:table-cell">Old</th>
@@ -69,10 +71,10 @@ export default function ModelAccuracy() {
                   </thead>
                   <tbody>
                     {data.leagues.map((l) => (
-                      <Row key={l.code} label={l.name} n={l.summary.n} model={l.summary.model} baseline={l.summary.baseline} baseRate={l.summary.baseRate} />
+                      <Row key={l.code} label={l.name} n={l.summary.n} model={l.summary.model} baseline={l.summary.baseline} baseRate={l.summary.baseRate} elo={l.summary.elo} />
                     ))}
                     {data.pooled && data.leagues.length > 1 && (
-                      <Row label="All leagues" n={data.pooled.n} model={data.pooled.model} baseline={data.pooled.baseline} baseRate={data.pooled.baseRate} strong />
+                      <Row label="All leagues" n={data.pooled.n} model={data.pooled.model} baseline={data.pooled.baseline} baseRate={data.pooled.baseRate} elo={data.pooled.elo} strong />
                     )}
                   </tbody>
                 </table>
@@ -96,8 +98,12 @@ export default function ModelAccuracy() {
             )}
 
             <p className="text-[11px] leading-relaxed text-slate-500">
-              Isotonic calibration: {data.calibration.adopted ? "applied" : "not applied"} — {data.calibration.reason}
-              {data.calibration.holdout ? ` (held-out log-loss ${f3(data.calibration.holdout.raw)} raw vs ${f3(data.calibration.holdout.calibrated)} calibrated, ${data.calibration.holdout.n} matches)` : ""}.
+              Live forecast = Dixon-Coles
+              {data.decision.rest.adopted ? " with short-rest adjustment" : ""}
+              {data.decision.elo.weight > 0 ? `, ${Math.round(data.decision.elo.weight * 100)}% Elo blend` : ""}
+              {data.decision.calibration.adopted ? ", isotonic-calibrated" : ""}. Each step is adopted only if it lowers log-loss on the most recent 30% of backtest matches.
+              {" "}Rest: {data.decision.rest.reason}. Elo: {data.decision.elo.reason}. Calibration: {data.decision.calibration.reason}
+              {data.decision.calibration.holdout ? ` (${f3(data.decision.calibration.holdout.raw)} raw vs ${f3(data.decision.calibration.holdout.calibrated)} calibrated, ${data.decision.calibration.holdout.n} matches)` : ""}.
               {data.pending.length ? ` Still loading: ${data.pending.join(", ")}.` : ""} Past accuracy does not guarantee future results.
             </p>
           </div>

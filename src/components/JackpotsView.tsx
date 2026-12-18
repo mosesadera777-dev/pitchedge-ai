@@ -148,6 +148,15 @@ function LegCard({ leg }: { leg: JackpotLeg }) {
             {leg.marketSource === "live" && leg.bookmakers ? <span className="text-slate-500"> ({leg.bookmakers} books)</span> : null}
           </span>
         )}
+        {leg.marketMove?.flagged && (
+          <span
+            className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-sky-300 ring-1 ring-inset ring-sky-500/30"
+            title="Live consensus has moved at least 5 pts since PitchEdge first saw this match. Shown for information; it does not change the pick."
+          >
+            MOVED {leg.marketMove.biggest.change > 0 ? "▲" : "▼"} {leg.marketMove.biggest.outcome === "home" ? "1" : leg.marketMove.biggest.outcome === "away" ? "2" : "X"}{" "}
+            {Math.round(Math.abs(leg.marketMove.biggest.change) * 100)} pts
+          </span>
+        )}
         <span className="tabular-nums text-slate-400">
           Confidence <strong className={confidenceTone(leg.confidence)}>{leg.confidence}</strong>/100
         </span>

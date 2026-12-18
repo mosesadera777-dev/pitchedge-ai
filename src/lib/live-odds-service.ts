@@ -10,6 +10,8 @@ import {
   type OddsApiClient,
   type OddsSport,
 } from "./odds-api";
+import { marketMove, snapshotKey, snapshotTtl, type MarketMove, type OddsSnapshot } from "./odds-movement";
+import type { LayeredCache } from "./edge-cache";
 import { getSharedCache } from "./shared-cache";
 
 /** Most competitions whose odds one analysis may fetch (each uncached one costs 2 credits). */
@@ -33,6 +35,8 @@ export interface LiveOddsMatch extends MarketConsensus {
   sportTitle: string;
   /** True when served from cache past its 45-minute freshness (upstream failed or credits low). */
   stale: boolean;
+  /** Change since the first consensus we recorded for this event, if we have one. */
+  movement?: MarketMove;
 }
 
 export interface LiveOddsResult {
@@ -136,5 +140,30 @@ export async function loadLiveOdds(
     for (const i of unmatched()) tryMatch(i, [next.key]);
   }
 
+  await attachMovement(results, getSharedCache(), now);
   return { matches: results, failures: [...new Set(failures)], sportsFetched: [...events.keys()] };
+}
+
+/**
+ * Records the first fresh consensus seen for each event and attaches the move since then.
+ * Stale (cached-past-freshness) prices are never recorded as an opening.
+ */
+export async function attachMovement(matches: Array<LiveOddsMatch | null>, cache: LayeredCache, now: Date): Promise<void> {
+  await Promise.all(
+    matches.map(async (m) => {
+      if (!m) return;
+      try {
+        const key = snapshotKey(m.eventId);
+        const first = (await cache.get<OddsSnapshot>(key))?.value;
+        if (first) {
+          m.movement = marketMove(first, m.probs);
+        } else if (!m.stale) {
+          const ttl = snapshotTtl(m.commenceTime, now);
+          await cache.set(key, { probs: m.probs, seenAt: now.toISOString(), bookmakers: m.bookmakers } satisfies OddsSnapshot, ttl, 0);
+        }
+      } catch {
+        // Movement is optional; a cache failure must not lose the odds.
+      }
+    })
+  );
 }
