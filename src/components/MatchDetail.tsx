@@ -1,13 +1,12 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
-import { Calculator, Minus, TrendingUp, X } from "lucide-react";
+import { useEffect, useId, useRef } from "react";
+import { Minus, TrendingUp, X } from "lucide-react";
 import { usePlayers } from "../hooks/use-api";
-import { useBankroll } from "../hooks/use-preferences";
-import { calculateExpectedValue, calculateKellyUnits } from "../lib/analytics";
 import { CATEGORY_META } from "../lib/categories";
-import { formatKickoff, formatMoney } from "../lib/format";
+import { formatKickoff } from "../lib/format";
 import type { FootballMatch, KeyFactor, TeamStrength } from "../types/football";
+import EvEdgeCalculator from "./EvEdgeCalculator";
 import FormBadges from "./FormBadges";
 import ProbabilityBar from "./ProbabilityBar";
 import SavePickButton from "./SavePickButton";
@@ -116,53 +115,6 @@ function ComparisonTable({ home, away, homeName, awayName }: {
           </tr>
         </tbody>
       </table>
-    </div>
-  );
-}
-
-function OddsCalculator({ match }: { match: FootballMatch }) {
-  const [raw, setRaw] = useState("");
-  const [bankroll] = useBankroll();
-  const inputId = useId();
-  const odds = Number(raw);
-  const valid = raw !== "" && Number.isFinite(odds) && odds > 1.01 && odds < 1000;
-  const ev = valid ? calculateExpectedValue(match.pickProbability, odds) : null;
-  const units = valid ? calculateKellyUnits(match.pickProbability, odds) : 0;
-
-  return (
-    <div className="rounded-lg border border-slate-800 bg-slate-950/60 p-3">
-      <label htmlFor={inputId} className="flex items-center gap-2 text-xs font-medium text-slate-300">
-        <Calculator size={14} className="text-slate-400" />
-        Compare with your bookmaker&apos;s odds
-      </label>
-      <div className="mt-2 flex items-center gap-2">
-        <input
-          id={inputId}
-          inputMode="decimal"
-          placeholder={`e.g. ${(match.fairOdds + 0.1).toFixed(2)}`}
-          value={raw}
-          onChange={(e) => setRaw(e.target.value.replace(",", "."))}
-          className="w-28 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-white tabular-nums placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
-        />
-        <span className="text-[11px] text-slate-500">decimal odds</span>
-      </div>
-      {raw !== "" && !valid && <p className="mt-2 text-[11px] text-amber-300">Enter decimal odds above 1.01.</p>}
-      {valid && ev !== null && (
-        <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
-          <div className="rounded-md bg-slate-900 p-2">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500">Model edge (EV)</div>
-            <div className={`font-semibold tabular-nums ${ev > 0 ? "text-emerald-300" : "text-rose-300"}`}>
-              {ev > 0 ? "+" : ""}{ev}%
-            </div>
-          </div>
-          <div className="rounded-md bg-slate-900 p-2">
-            <div className="text-[10px] uppercase tracking-wider text-slate-500">¼-Kelly size</div>
-            <div className="font-semibold tabular-nums text-white">
-              {units > 0 ? `${units}u · ${formatMoney((units * bankroll) / 100)}` : "No edge"}
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
@@ -294,11 +246,9 @@ export default function MatchDetail({ match, onClose }: { match: FootballMatch; 
             </p>
           </Section>
 
-          {match.category !== "avoid" && (
-            <Section title="Value check">
-              <OddsCalculator match={match} />
-            </Section>
-          )}
+          <Section title="Value check">
+            <EvEdgeCalculator match={match} />
+          </Section>
 
           <InlineDisclaimer />
         </div>

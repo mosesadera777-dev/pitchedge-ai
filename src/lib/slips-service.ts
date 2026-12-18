@@ -1,6 +1,8 @@
 import "server-only";
 import type { LayeredCache } from "./edge-cache";
+import { isDatabaseConfigured } from "./db";
 import { getMatches } from "./matches-service";
+import { archiveSlip } from "./settlement-service";
 import { getSharedCache } from "./shared-cache";
 import {
   buildDailySlip,
@@ -20,6 +22,19 @@ export interface SlipsDeps {
   getMatches?: typeof getMatches;
   cache?: LayeredCache;
   now?: () => Date;
+  /** Persists a freshly generated live slip and returns the canonical snapshot. */
+  archive?: (slip: Slip & { generatedAt: string }) => Promise<Slip & { generatedAt: string }>;
+}
+
+/** Archive to Postgres when configured; never let a storage problem break slip delivery. */
+async function defaultArchive(slip: Slip & { generatedAt: string }) {
+  if (!isDatabaseConfigured()) return slip;
+  try {
+    return await archiveSlip(slip);
+  } catch (err) {
+    console.error("[slips] archiving snapshot failed:", err);
+    return slip;
+  }
 }
 
 /**
@@ -32,6 +47,7 @@ export async function getSlips(options: { forceDemo?: boolean } = {}, deps: Slip
   const now = (deps.now ?? (() => new Date()))();
   const cache = deps.cache ?? getSharedCache();
   const loadMatches = deps.getMatches ?? getMatches;
+  const archive = deps.archive ?? defaultArchive;
 
   // Fast path: both live slips already frozen for this day/week → no fixture lookup at all.
   const dailyKey = `slips:v1:daily:${utcDateKey(now)}`;
@@ -59,7 +75,9 @@ export async function getSlips(options: { forceDemo?: boolean } = {}, deps: Slip
   const freeze = async (key: string, ttl: number, build: () => Slip) => {
     const existing = await cache.get<Slip & { generatedAt: string }>(key);
     if (existing) return existing.value;
-    const slip = { ...build(), generatedAt: stamp };
+    // The archive is the source of truth across instances: if another instance archived
+    // this day's / week's slip first, serve that snapshot instead of a fresh build.
+    const slip = await archive({ ...build(), generatedAt: stamp });
     await cache.set(key, slip, ttl, ttl);
     return slip;
   };
