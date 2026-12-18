@@ -3,13 +3,13 @@ import { getDemoMatches } from "./demo-data";
 import {
   FootballDataError,
   fetchFixtures,
-  fetchStandings,
   getFootballDataKey,
   mapStatus,
   type RawFixture,
 } from "./football-data";
-import { LEAGUES } from "./leagues";
+import { TABLE_COMPETITION_CODES } from "./leagues";
 import { predictMatch, strengthFromStanding } from "./prediction";
+import { getCompetitionTables } from "./standings-service";
 import type { FootballMatch, MatchesResponse, TeamStrength } from "../types/football";
 
 const FIXTURE_WINDOW_DAYS = 7;
@@ -69,11 +69,15 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
   }
 
   try {
-    const [fixtures, ...tables] = await Promise.all([
-      fetchFixtures(FIXTURE_WINDOW_DAYS),
-      // A single failing table must not take down the fixture list.
-      ...LEAGUES.map((l) => fetchStandings(l.code).catch(() => null)),
-    ]);
+    const fixtures = await fetchFixtures(FIXTURE_WINDOW_DAYS);
+    // Load the table of every competition that has fixtures this week (Eredivisie,
+    // Primeira Liga, Championship… as well as the top five), not just the five
+    // standings tabs — otherwise those fixtures fall back to league-average priors.
+    const codes = [
+      ...new Set(fixtures.map((f) => f.competition?.code).filter((c): c is string => Boolean(c && TABLE_COMPETITION_CODES.has(c)))),
+    ];
+    // A single failing table must not take down the fixture list.
+    const tables = await Promise.all(codes.map((code) => getCompetitionTables(code)));
 
     const strengths = new Map<number, TeamStrength>();
     for (const t of tables) {

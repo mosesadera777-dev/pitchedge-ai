@@ -44,9 +44,12 @@ describe("POST /api/jackpots/analyze", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     const body = await res.json();
     expect(body.operator).toBe("SportPesa Mega Jackpot");
-    expect(body.analysis.legs.map((l: { source: string }) => l.source)).toEqual(["model", "blend", "prior", "odds"]);
-    expect(body.analysis.summary.doublesUsed).toBe(1);
-    expect(body.notes.join(" ")).toMatch(/1 fixture could not be matched/);
+    expect(body.analysis.legs.map((l: { source: string }) => l.source)).toEqual(["model", "blend", "none", "odds"]);
+    // Exactly one pick per leg; legacy `doubles` is ignored.
+    for (const l of body.analysis.legs) expect(["1", "X", "2"]).toContain(l.pick);
+    expect(body.analysis.legs[0]).toMatchObject({ pick: "1", pickLabel: "Man City" });
+    expect(body.analysis.summary).not.toHaveProperty("doublesUsed");
+    expect(body.notes[0]).toMatch(/2\/4 legs priced from both teams' real data, 1 from your odds only, 1 with no data found/);
   });
 
   it("rejects cross-origin requests (no third-party quota abuse)", async () => {

@@ -60,10 +60,11 @@ export default function MethodologyPage() {
 
       <LegalSection title="Jackpot analyzer">
         <ul>
-          <li>Each leg gets 1X2 probabilities from the match model, de-margined bookmaker odds you paste, a 50/50 blend of both, or league-average priors when nothing else is known.</li>
-          <li><strong>ANCHOR</strong>: favourite ≥ 60% with solid data. <strong>DRAW WATCH</strong>: draw ≥ 29%, or evenly matched sides. <strong>UPSET ALERT</strong>: favourite under 55% with an underdog ≥ 27%, or model and market disagree.</li>
-          <li>Double-chance and full covers are allocated exactly (dynamic programming) to maximise the probability that the whole ticket is correct for your cover budget. The tool also shows the chance of N, N−1, N−2 and N−3 correct.</li>
-          <li>For independent matches the single most likely ticket is still the favourite in every leg — the analysis tells you where that line is fragile and what covering it costs.</li>
+          <li>Every match gets exactly one pick: <strong>1</strong> (home win), <strong>X</strong> (draw) or <strong>2</strong> (away win). For independent matches, picking each leg&apos;s most likely outcome maximises the chance of the whole ticket landing, so the pick is always the outcome with the highest probability — there are no double-chance or full covers.</li>
+          <li>Team data comes from football-data.org league tables (top five leagues plus Eredivisie, Primeira Liga, Championship and Brasileirão) and, for any other league (lower divisions, Romania, Belgium, the French National and more), from API-Football: league position, points per game, goals scored and conceded, home-only and away-only records, last-5 form and up to 10 head-to-head meetings.</li>
+          <li>Probabilities use the same rating curve as the match model, with venue records weighted 35% when a team has played at least 4 home (or away) games, head-to-head blended in at up to 15%, and ratings from different leagues shrunk by 30%. Pasted odds are de-margined and blended 50/50 with the model.</li>
+          <li>Confidence (1–100) combines how far the pick is ahead of the other two outcomes with the quality of the data behind it. When a team can&apos;t be found anywhere, the leg is marked <strong>LOW DATA</strong> and the reason is shown — no generic numbers are presented as analysis.</li>
+          <li><strong>ANCHOR</strong>: pick ≥ 60% with solid data. <strong>DRAW WATCH</strong>: draw ≥ 29%, or evenly matched sides. <strong>UPSET ALERT</strong>: favourite under 50% with an underdog ≥ 27%, or model and market disagree. The tool also shows the chance of N, N−1, N−2 and N−3 correct.</li>
         </ul>
       </LegalSection>
 

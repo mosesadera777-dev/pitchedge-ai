@@ -22,7 +22,7 @@ the model's real hit rate is always visible.
 | **+EV edge calculator** | On every fixture card and in the match drawer, **Compare Bookmaker Odds (+EV Edge)**: pick an outcome (model pick, home, draw or away), type decimal odds such as `2.15`, and instantly see the bookmaker's implied probability, PitchEdge AI's calibrated probability, the edge in points and a **+EV / −EV** badge (plus fair odds and a quarter-Kelly stake in the drawer). Runs entirely in the browser — no API calls. |
 | **Player props** | Anytime goalscorer, 1+ shot on target, assist and card probabilities with expected minutes and season form for every upcoming fixture — live from API-Football when `API_FOOTBALL_KEY` is set. |
 | **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. With a database, every live slip is **archived and auto-graded** — a public **Recent Graded Slips** section shows past slips with hit counts (e.g. `4/5 legs hit`), final scores and per-leg results. |
-| **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Each leg is tagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **DOUBLE CHANCE COVER**, covers are allocated optimally, and the ticket can be copied or downloaded. |
+| **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
 | **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles. |
 | **Track record** | Save picks to Postgres, settle them **automatically from official football-data.org full-time scores** (admin **Auto-Settle Finished Matches** button) or manually as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
@@ -75,9 +75,12 @@ src/
     player-props.ts      per-90 shrinkage + Poisson projections, team-name matching (pure, tested)
     props-service.ts     joins fixtures + player stats → projections; demo fallback (server-only)
     slips.ts             market pricing, risk-adjusted leg ranking, daily/weekly slips (pure, tested)
-    jackpot.ts           leg classification, exact cover allocation (DP), parser, validation (pure, tested)
+    jackpot.ts           single 1/X/2 picks, reasons, classification, parser, validation (pure, tested)
+    jackpot-model.ts     per-fixture 1X2 model: venue splits, form, head-to-head, confidence (pure, tested)
+    team-data-service.ts team lookup: football-data.org tables → API-Football (cached, budgeted)
+    standings-service.ts shared-cached overall + home/away tables for every football-data.org league
     slips-service.ts     per-day / per-week frozen slips in the shared edge cache (server-only)
-    jackpot-service.ts   slate builder; resolves legs via model, odds, blend or priors (server-only)
+    jackpot-service.ts   slate builder; resolves each leg from team data, odds or both (server-only)
     shared-cache.ts      process-wide layered cache (memory → Cache API → optional KV)
     site.ts              canonical URL + per-page metadata (OpenGraph, Twitter)
     track-record.ts      validation, P/L, hit-rate/ROI aggregation (pure, tested)
@@ -143,11 +146,25 @@ Lineups and injuries are not known in advance, so every projection assumes the p
   50 or more, with a small bonus for home favourites, double-chance cover and tight defences.
 - **Slip metrics.** The combined probability assumes the matches are independent. Risk metrics are the expected
   number of losing legs, its standard deviation, the weakest leg and a variance label.
-- **Jackpot inputs.** Each leg is matched to an upcoming fixture or a league table, then blended 50/50 with
-  de-margined odds when you paste them. With odds alone the odds are used; with nothing, league-average priors.
-- **Cover allocation.** Double-chance and full covers are allocated **exactly** (dynamic programming over legs ×
-  doubles × triples) to maximise the probability that the whole ticket is correct. A Poisson-binomial
-  distribution gives P(≥ N, N−1, N−2, N−3 correct).
+- **Jackpot picks.** Every leg gets exactly one selection — `1`, `X` or `2` — the outcome with the highest
+  probability. For independent legs that also maximises the chance of the whole ticket landing. A
+  Poisson-binomial distribution gives P(≥ N, N−1, N−2, N−3 correct).
+- **Jackpot team data.** Each team is looked up, in order:
+  1. **football-data.org tables** for PL, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie, Primeira Liga,
+     Championship and Brasileirão (overall, home-only and away-only tables; shared-cached for an hour);
+  2. **API-Football** for everything else: team search → the team's league row (position, points, goals,
+     home/away records, last-5 form), plus the last 10 head-to-head meetings when both teams are found there.
+  Team ids are cached for 30 days, standings for 12 hours, head-to-head for 24 hours and "not found" for 7 days.
+  One analysis makes at most 12 API-Football calls, jackpot lookups stop while 30 or fewer requests remain in the
+  day (so player props keep working), and the jackpot client spends at most 5 calls a minute
+  (`API_FOOTBALL_MINUTE_BUDGET` raises this on paid plans). On the free plan a long list of new lower-league teams
+  fills in over a couple of runs; every answer is cached, so re-running is cheap.
+- **Jackpot probabilities.** Same rating curve as the match model. Home-only / away-only records count for 35% of
+  a team's rating once it has played 4+ games at that venue (the fixed home bonus is reduced to match), head-to-head
+  is blended in at up to 15%, and ratings from different leagues are shrunk by 30%. Pasted odds are de-margined and
+  blended 50/50. If only one team is found, it is rated against an average side from its own league; if neither is
+  found and there are no odds, the leg is marked **LOW DATA** with the reason (e.g. no API-Football key, not found,
+  quota) rather than presented as analysis.
 
 ### Automated settlement and the slip archive
 
@@ -333,7 +350,7 @@ makes it useful as a health check.
 | `GET /api/players[?demo=1]` | `{ source, reason?, generatedAt, statsAsOf?, providers[], players[] }`: per-fixture player projections. |
 | `GET /api/slips[?demo=1]` | `{ source, reason?, generatedAt, daily, weekly }`: frozen per UTC day / ISO week once built from live data. |
 | `GET /api/jackpots/slate?size=13[&demo=1]` | Weekend (Fri–Mon) slate of upcoming fixtures, topped up from the next 7 days. `size` 5–20. |
-| `POST /api/jackpots/analyze` | `{ operator?, fixtures: [{ home, away, odds?: [1, X, 2] }] (1–20), doubles?: 0–10, triples?: 0–5, demo? }`. Public, but same-origin only, rate-limited to 30/min per IP, 16 KB maximum, strict schema. |
+| `POST /api/jackpots/analyze` | `{ operator?, fixtures: [{ home, away, odds?: [1, X, 2] }] (1–20), demo? }` → one leg per fixture with `pick` (`"1"`, `"X"` or `"2"`), `pickLabel`, `probs`, `confidence` (1–100), `reasons[]`, `dataSources[]`, `dataGaps[]`. Public, but same-origin only, rate-limited to 30/min per IP, 16 KB maximum, strict schema. Legacy `doubles` / `triples` fields are accepted and ignored. |
 | `GET /api/history` | `{ configured, predictions[], stats }` |
 | `POST /api/history` 🔒 | Save a pick. `201` created, `409` already tracked. |
 | `PATCH /api/history` 🔒 | `{ id, result: "PENDING" \| "WON" \| "LOST" \| "VOID" }`. P/L is computed server-side. |

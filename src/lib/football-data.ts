@@ -121,15 +121,35 @@ export function normalizeStandingRow(r: RawStandingRow, index: number): Standing
   };
 }
 
+export interface CompetitionTables {
+  competition: string;
+  /** Overall table. */
+  table: StandingRow[];
+  /** Home-only and away-only tables (empty when the provider doesn't split them). */
+  home: StandingRow[];
+  away: StandingRow[];
+}
+
+const toRows = (rows: RawStandingRow[] | undefined) =>
+  (rows ?? []).map(normalizeStandingRow).filter((r): r is StandingRow => r !== null);
+
+/** Overall plus home / away tables in one request (football-data.org returns all three). */
+export async function fetchCompetitionTables(leagueCode: string): Promise<CompetitionTables> {
+  const data = await fdFetch<RawStandings>(`/competitions/${leagueCode}/standings`, 3600);
+  const byType = (type: string) => data.standings?.find((s) => s.type === type)?.table;
+  return {
+    competition: data.competition?.name ?? leagueCode,
+    table: toRows(byType("TOTAL") ?? data.standings?.[0]?.table),
+    home: toRows(byType("HOME")),
+    away: toRows(byType("AWAY")),
+  };
+}
+
 export async function fetchStandings(
   leagueCode: string
 ): Promise<{ competition: string; table: StandingRow[] }> {
-  const data = await fdFetch<RawStandings>(`/competitions/${leagueCode}/standings`, 3600);
-  const total = data.standings?.find((s) => s.type === "TOTAL") ?? data.standings?.[0];
-  const table = (total?.table ?? [])
-    .map(normalizeStandingRow)
-    .filter((r): r is StandingRow => r !== null);
-  return { competition: data.competition?.name ?? leagueCode, table };
+  const { competition, table } = await fetchCompetitionTables(leagueCode);
+  return { competition, table };
 }
 
 /* ---------- Fixtures ---------- */
