@@ -6,6 +6,7 @@ import type { MatchesResponse, PlayersResponse, SavedPrediction, StandingsRespon
 import type { TrackRecord } from "../lib/track-record";
 import type { SlipsResponse } from "../lib/slips";
 import type { RecentSlipsResponse } from "../lib/settlement";
+import type { ModelReport } from "../lib/model-service";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: unknown) {
@@ -57,6 +58,11 @@ export function useSlipArchive(enabled = true) {
     ...SWR_OPTS,
     refreshInterval: 15 * 60_000,
   });
+}
+
+/** Walk-forward backtest of the scoreline model (live data only). */
+export function useModelAccuracy() {
+  return useSWR<ModelReport>("/api/model/accuracy", fetchJson, { ...SWR_OPTS, refreshInterval: 30 * 60_000 });
 }
 
 export function useStandings(league: string) {

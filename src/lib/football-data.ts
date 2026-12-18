@@ -223,3 +223,49 @@ export async function fetchMatchResults(ids: number[]): Promise<Map<number, RawF
   }
   return out;
 }
+
+/* ---------- Season results (model fitting) ---------- */
+
+export interface SeasonResult {
+  id: number;
+  date: string;
+  homeId: number;
+  awayId: number;
+  homeName: string;
+  awayName: string;
+  homeGoals: number;
+  awayGoals: number;
+}
+
+/** 90-minute score of a finished match (regular time when it went to extra time). */
+export function ninetyMinuteScore(m: RawFixture): { home: number; away: number } | null {
+  const s = m.score?.regularTime && typeof m.score.regularTime.home === "number" ? m.score.regularTime : m.score?.fullTime;
+  return typeof s?.home === "number" && typeof s?.away === "number" ? { home: s.home, away: s.away } : null;
+}
+
+export function toSeasonResults(matches: RawFixture[]): SeasonResult[] {
+  const out: SeasonResult[] = [];
+  for (const m of matches) {
+    if (m.status !== "FINISHED" || !m.homeTeam?.id || !m.awayTeam?.id) continue;
+    const s = ninetyMinuteScore(m);
+    if (!s) continue;
+    out.push({
+      id: m.id,
+      date: m.utcDate,
+      homeId: m.homeTeam.id,
+      awayId: m.awayTeam.id,
+      homeName: m.homeTeam.shortName || m.homeTeam.name || "Home",
+      awayName: m.awayTeam.shortName || m.awayTeam.name || "Away",
+      homeGoals: s.home,
+      awayGoals: s.away,
+    });
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** Finished league matches of a competition (current season, or `season` = start year). */
+export async function fetchCompetitionResults(leagueCode: string, season?: number): Promise<SeasonResult[]> {
+  const q = season ? `&season=${season}` : "";
+  const data = await fdFetch<{ matches?: RawFixture[] }>(`/competitions/${leagueCode}/matches?status=FINISHED${q}`, 6 * 3600);
+  return toSeasonResults(data.matches ?? []);
+}

@@ -1,5 +1,6 @@
 import type {
   FormResult,
+  ScorelineSummary,
   KeyFactor,
   MatchCategory,
   StandingRow,
@@ -20,7 +21,7 @@ import type {
  * Outputs are statistical estimates for information only — never guarantees.
  */
 
-export const MODEL_VERSION = "1.0.0";
+export const MODEL_VERSION = "2.0.0";
 
 export const HOME_ADVANTAGE = 0.3; // rating points
 const SLOPE = 0.95; // k
@@ -322,5 +323,95 @@ export function predictMatch(
     keyFactors: buildKeyFactors(home, away, expectedGoals),
     dataQuality: home && away ? "full" : "partial",
     avoidReason: decision.avoidReason,
+  };
+}
+
+/* ---------------- Dixon-Coles predictions ---------------- */
+
+export interface ScorelineInput {
+  probs: { home: number; draw: number; away: number };
+  homeGoals: number;
+  awayGoals: number;
+  over25: number;
+  btts: number;
+  topScores: Array<{ home: number; away: number; p: number }>;
+  /** Team multipliers from the fit (1 = league average). */
+  homeAttack: number;
+  homeDefence: number;
+  awayAttack: number;
+  awayDefence: number;
+  homeAdvantage: number;
+  calibrated: boolean;
+}
+
+const times = (v: number) => `${v.toFixed(2)}×`;
+
+/** 2–3 reasons, each carrying the number behind it, ordered toward the pick. */
+export function scorelineReasons(
+  homeName: string,
+  awayName: string,
+  s: ScorelineInput,
+  home?: TeamStrength,
+  away?: TeamStrength
+): string[] {
+  const homeLine = `${homeName} expected ${s.homeGoals.toFixed(2)} goals: attack ${times(s.homeAttack)} league average vs ${awayName}'s defence conceding ${times(s.awayDefence)} average`;
+  const awayLine = `${awayName} expected ${s.awayGoals.toFixed(2)} goals: attack ${times(s.awayAttack)} league average vs ${homeName}'s defence conceding ${times(s.homeDefence)} average`;
+  const top = s.topScores[0];
+  const scoreLine = `Most likely score ${top.home}-${top.away} (${Math.round(top.p * 100)}%); ${Math.round(s.over25 * 100)}% over 2.5 goals, ${Math.round(s.btts * 100)}% both teams score`;
+  const table = home && away ? `Table: #${home.position} (${home.ppg.toFixed(2)} pts/game) vs #${away.position} (${away.ppg.toFixed(2)})` : null;
+  const p = s.probs;
+  const lean = p.home - p.away;
+  const ordered =
+    Math.abs(lean) < 0.08 || (p.draw >= p.home && p.draw >= p.away)
+      ? [scoreLine, homeLine, awayLine]
+      : lean > 0
+        ? [homeLine, table, scoreLine]
+        : [awayLine, table, scoreLine];
+  return ordered.filter((r): r is string => Boolean(r)).slice(0, 3);
+}
+
+/** Match prediction from the Dixon-Coles scoreline model (optionally calibrated). */
+export function predictFromScoreline(
+  homeName: string,
+  awayName: string,
+  s: ScorelineInput,
+  home?: TeamStrength,
+  away?: TeamStrength
+): MatchPrediction & { model: "dixon-coles"; scoreline: ScorelineSummary; reasons: string[] } {
+  const [h, d, a] = toWholePercentages([s.probs.home, s.probs.draw, s.probs.away]);
+  const probs = { home: h, draw: d, away: a };
+  const expectedGoals = Number(clamp(s.homeGoals + s.awayGoals, 0.5, 6).toFixed(1));
+  const confidence = modelConfidence(probs, home, away);
+  const decision = decidePick(homeName, awayName, probs, confidence, expectedGoals);
+  const factors = buildKeyFactors(home, away, expectedGoals).map((f) =>
+    f.label === "Home advantage"
+      ? { ...f, detail: `Fitted for this league: home sides score ${Math.round((s.homeAdvantage - 1) * 100)}% more.` }
+      : f.label === "Expected goals"
+        ? { ...f, detail: `${s.homeGoals.toFixed(2)} – ${s.awayGoals.toFixed(2)} (Dixon-Coles), ${expectedGoals} total` }
+        : f
+  );
+  return {
+    homeProbability: probs.home,
+    drawProbability: probs.draw,
+    awayProbability: probs.away,
+    expectedGoals,
+    confidence,
+    category: decision.category,
+    recommendedPick: decision.pick,
+    pickProbability: decision.pickProbability,
+    fairOdds: fairOdds(decision.pickProbability),
+    keyFactors: factors,
+    dataQuality: home && away ? "full" : "partial",
+    avoidReason: decision.avoidReason,
+    model: "dixon-coles",
+    scoreline: {
+      homeGoals: Number(s.homeGoals.toFixed(2)),
+      awayGoals: Number(s.awayGoals.toFixed(2)),
+      over25: Math.round(s.over25 * 100),
+      btts: Math.round(s.btts * 100),
+      topScores: s.topScores.map((t) => ({ score: `${t.home}-${t.away}`, probability: Math.round(t.p * 100) })),
+      calibrated: s.calibrated,
+    },
+    reasons: scorelineReasons(homeName, awayName, s, home, away),
   };
 }
