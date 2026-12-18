@@ -1,16 +1,22 @@
 import "server-only";
-import { fitDixonColes, type DixonColesFit } from "./dixon-coles";
+import { fitDixonColes } from "./dixon-coles";
+import { fitEloLink, runElo } from "./elo";
+import { fitRestFactors } from "./match-context";
+import type { LeagueModel } from "./forecast";
+
+export type { LeagueModel };
 import { fetchCompetitionResults, getFootballDataKey, type SeasonResult } from "./football-data";
 import { TABLE_COMPETITIONS } from "./leagues";
 import {
-  decideCalibration,
+  NO_DECISION,
+  decideModel,
+  finalForecast,
   reliability,
   summarize,
   walkForward,
   type BacktestRecord,
   type BacktestSummary,
-  type Calibration,
-  type CalibrationDecision,
+  type ModelDecision,
 } from "./model-evaluation";
 import { getSharedCache } from "./shared-cache";
 
@@ -21,14 +27,15 @@ import { getSharedCache } from "./shared-cache";
  *     each request may fetch at most a few uncached leagues (the rest fill in later);
  *   - fits: memoised per instance until the results or the day change;
  *   - backtests: shared cache 24 h, at most a few computed per request;
- *   - calibration: decided from the pooled backtests, shared cache 24 h.
+ *   - decision (rest adjustment, Elo blend weight, calibration): from the pooled
+ *     backtests on held-out data, shared cache 24 h.
  */
 
 const RESULTS_TTL = 12 * 3600;
 const RESULTS_STALE = 7 * 86_400;
 const RESULTS_FAIL_TTL = 600;
 const BACKTEST_TTL = 24 * 3600;
-const CALIBRATION_KEY = "model:calibration:v1";
+const DECISION_KEY = "model:decision:v2";
 /** Below this many current-season results, the previous season is added (time-weighted). */
 export const MIN_SEASON_RESULTS = 150;
 /** Both teams need this many time-weighted games in the fit to use Dixon-Coles. */
@@ -73,23 +80,27 @@ export async function getLeagueResults(code: string, budget: FetchBudget, now = 
   }
 }
 
-const fitMemo = new Map<string, DixonColesFit | null>();
+const modelMemo = new Map<string, LeagueModel | null>();
 
-/** Dixon-Coles fit as of today, memoised per results set. */
-export function getLeagueFit(code: string, results: SeasonResult[], now = new Date()): DixonColesFit | null {
+/** Dixon-Coles fit, short-rest factors and Elo, memoised per results set and day. */
+export function getLeagueModel(code: string, results: SeasonResult[], now = new Date()): LeagueModel | null {
   const day = now.toISOString().slice(0, 10);
   const key = `${code}:${day}:${results.length}:${results[results.length - 1]?.date ?? ""}`;
-  if (!fitMemo.has(key)) {
-    if (fitMemo.size > 50) fitMemo.clear();
-    fitMemo.set(key, fitDixonColes(results, { asOf: now }));
+  if (!modelMemo.has(key)) {
+    if (modelMemo.size > 50) modelMemo.clear();
+    const fit = fitDixonColes(results, { asOf: now });
+    if (!fit) modelMemo.set(key, null);
+    else {
+      const elo = runElo(results);
+      modelMemo.set(key, { fit, rest: fitRestFactors(fit, results), elo: { ratings: elo.ratings, link: fitEloLink(elo.history) } });
+    }
   }
-  return fitMemo.get(key) ?? null;
+  return modelMemo.get(key) ?? null;
 }
 
-/** Shared-cached calibration, if one has been adopted. Never computes. */
-export async function getCalibration(): Promise<Calibration | null> {
-  const hit = await getSharedCache().get<CalibrationDecision>(CALIBRATION_KEY);
-  return hit?.value.adopted && hit.value.calibration ? hit.value.calibration : null;
+/** Shared-cached model decision (what the backtest adopted). Never computes. */
+export async function getModelDecision(): Promise<ModelDecision> {
+  return (await getSharedCache().get<ModelDecision>(DECISION_KEY))?.value ?? NO_DECISION;
 }
 
 /* ---------------- Accuracy report ---------------- */
@@ -109,13 +120,18 @@ export interface ModelReport {
   pending: string[];
   leagues: LeagueAccuracy[];
   pooled: BacktestSummary | null;
-  calibration: Omit<CalibrationDecision, "calibration">;
-  /** Favourite's predicted probability vs how often it won, by band (raw model). */
+  /** What the backtest adopted (calibration map omitted). */
+  decision: {
+    rest: ModelDecision["rest"];
+    elo: ModelDecision["elo"];
+    calibration: Omit<ModelDecision["calibration"], "calibration">;
+  };
+  /** Favourite's predicted probability vs how often it won, by band (final forecast). */
   reliability: ReturnType<typeof reliability>;
   method: { halfLifeDays: number; retrainDays: number; minTrain: number };
 }
 
-const REPORT_KEY = "model:report:v1";
+const REPORT_KEY = "model:report:v2";
 
 export async function getModelReport(opts: { maxFetches?: number; maxBacktests?: number } = {}): Promise<ModelReport> {
   const cache = getSharedCache();
@@ -128,7 +144,7 @@ export async function getModelReport(opts: { maxFetches?: number; maxBacktests?:
       pending: [],
       leagues: [],
       pooled: null,
-      calibration: { adopted: false, holdout: null, reason: "no backtest data" },
+      decision: { rest: NO_DECISION.rest, elo: NO_DECISION.elo, calibration: { adopted: false, holdout: null, reason: "no backtest data" } },
       reliability: [],
     };
   }
@@ -147,7 +163,7 @@ export async function getModelReport(opts: { maxFetches?: number; maxBacktests?:
       pending.push(l.name);
       continue;
     }
-    const key = `model:backtest:v1:${l.code}:${results.length}:${results[results.length - 1]?.date ?? ""}`;
+    const key = `model:backtest:v2:${l.code}:${results.length}:${results[results.length - 1]?.date ?? ""}`;
     let records = (await cache.get<BacktestRecord[]>(key))?.value ?? null;
     if (!records && backtestBudget > 0) {
       backtestBudget -= 1;
@@ -163,9 +179,9 @@ export async function getModelReport(opts: { maxFetches?: number; maxBacktests?:
     leagues.push({ code: l.code, name: l.name, results: results.length, summary: summarize(records) });
   }
 
-  const decision = decideCalibration(pooledRecords);
-  await cache.set(CALIBRATION_KEY, decision, BACKTEST_TTL, BACKTEST_TTL);
-  const { calibration: _omit, ...calibrationInfo } = decision;
+  const decision = decideModel(pooledRecords);
+  await cache.set(DECISION_KEY, decision, BACKTEST_TTL, BACKTEST_TTL);
+  const { calibration: _omit, ...calibrationInfo } = decision.calibration;
   void _omit;
 
   const report: ModelReport = {
@@ -174,8 +190,8 @@ export async function getModelReport(opts: { maxFetches?: number; maxBacktests?:
     pending,
     leagues,
     pooled: pooledRecords.length ? summarize(pooledRecords) : null,
-    calibration: calibrationInfo,
-    reliability: reliability(pooledRecords.map((r) => ({ p: r.model, outcome: r.outcome }))),
+    decision: { rest: decision.rest, elo: decision.elo, calibration: calibrationInfo },
+    reliability: reliability(pooledRecords.map((r) => ({ p: finalForecast(r, decision), outcome: r.outcome }))),
   };
   // A partial report is kept briefly so later visits fill in the remaining leagues.
   const ttl = pending.length ? 300 : 6 * 3600;

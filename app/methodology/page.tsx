@@ -36,8 +36,18 @@ export default function MethodologyPage() {
         <p>
           <strong>Validation.</strong> The model is backtested walk-forward: each week of the season is predicted only
           from results before it, and scored by log-loss and Brier score (which reward honest probabilities, not just
-          picking winners) against the previous model and naive base rates. Results are on the Analytics page. An
-          isotonic calibration is applied only if it improves log-loss on held-out recent matches.
+          picking winners) against the previous model and naive base rates. Results are on the Analytics page.
+        </p>
+        <p>
+          <strong>Rest, Elo and calibration.</strong> Teams on fewer than four days&apos; rest can have their expected
+          goals adjusted, and the forecast can be blended with an Elo rating model. Each of these, and an isotonic
+          calibration, is switched on only if it lowers log-loss on the most recent 30% of backtest matches when chosen
+          on the earlier 70%. What is currently in use is shown on the Analytics page.
+        </p>
+        <p>
+          <strong>Odds movement.</strong> In the Jackpot Analyzer, when the live bookmaker consensus has moved by five
+          points or more since we first saw a match, the leg is marked &quot;MOVED&quot;. This is a prompt to check team
+          news; it does not change the probabilities or the pick.
         </p>
         <p>
           <strong>Fallback ratings model.</strong> Leagues whose results aren&apos;t loaded yet, demo data and teams with

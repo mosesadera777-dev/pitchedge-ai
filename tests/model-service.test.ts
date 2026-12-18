@@ -154,7 +154,7 @@ describe("accuracy report", () => {
     expect(Number.isFinite(pl.summary.baseline.brier)).toBe(true);
     expect(report.pending).toContain("La Liga"); // 403 in this fake plan
     expect(report.reliability.some((b) => b.n > 0)).toBe(true);
-    expect(report.calibration.reason).toBeTruthy();
+    expect(report.decision.calibration.reason).toBeTruthy();
   });
 
   it("is upfront without live data", async () => {

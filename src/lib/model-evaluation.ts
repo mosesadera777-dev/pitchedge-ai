@@ -14,7 +14,9 @@
  *
  * Pure: no I/O.
  */
-import { fitDixonColes, predictScoreline, type DixonColesFit, type MatchResult } from "./dixon-coles";
+import { expectedGoals, fitDixonColes, predictScoreline, scorelineProbabilities, type DixonColesFit, type MatchResult } from "./dixon-coles";
+import { eloProbs, fitEloLink, runElo } from "./elo";
+import { applyRest, fitRestFactors, restForResults } from "./match-context";
 import { HOME_ADVANTAGE, probabilitiesFromDelta, teamRating } from "./prediction";
 import type { FormResult, TeamStrength } from "../types/football";
 
@@ -30,6 +32,10 @@ export interface BacktestRecord {
   outcome: Outcome;
   /** Dixon-Coles probabilities. */
   model: Probs;
+  /** Dixon-Coles with the fitted short-rest adjustment. */
+  modelRest: Probs;
+  /** Elo ratings through an ordered-logit link fitted on the training data. */
+  elo: Probs;
   /** The previous rating-curve model, fed the table as it stood before the match. */
   baseline: Probs;
   /** Home/draw/away frequencies of the training data (the naive reference). */
@@ -49,6 +55,8 @@ export interface BacktestSummary {
   model: Scores;
   baseline: Scores;
   baseRate: Scores;
+  elo: Scores;
+  modelRest: Scores;
 }
 
 export const outcomeOf = (r: Pick<MatchResult, "homeGoals" | "awayGoals">): Outcome =>
@@ -83,7 +91,14 @@ export function score(records: Array<{ p: Probs; outcome: Outcome }>): Scores {
 
 export function summarize(records: BacktestRecord[]): BacktestSummary {
   const pick = (f: (r: BacktestRecord) => Probs) => score(records.map((r) => ({ p: f(r), outcome: r.outcome })));
-  return { n: records.length, model: pick((r) => r.model), baseline: pick((r) => r.baseline), baseRate: pick((r) => r.baseRate) };
+  return {
+    n: records.length,
+    model: pick((r) => r.model),
+    baseline: pick((r) => r.baseline),
+    baseRate: pick((r) => r.baseRate),
+    elo: pick((r) => r.elo),
+    modelRest: pick((r) => r.modelRest),
+  };
 }
 
 /* ---------------- Table as it stood on a date (for the baseline) ---------------- */
@@ -140,30 +155,42 @@ export function walkForward(results: MatchResult[], opts: BacktestOptions = {}):
   if (sorted.length <= minTrain) return [];
 
   const records: BacktestRecord[] = [];
+  // Elo and rest only ever look backwards, so one pass over all results is leak-free.
+  const elo = runElo(sorted).history;
+  const rest = restForResults(sorted);
   let start = Date.parse(sorted[minTrain].date);
   const end = Date.parse(sorted[sorted.length - 1].date);
   while (start <= end) {
     const asOf = new Date(start);
-    const train = sorted.filter((r) => Date.parse(r.date) < start);
-    const test = sorted.filter((r) => {
-      const t = Date.parse(r.date);
+    const trainIdx = sorted.map((_, i) => i).filter((i) => Date.parse(sorted[i].date) < start);
+    const train = trainIdx.map((i) => sorted[i]);
+    const testIdx = sorted.map((_, i) => i).filter((i) => {
+      const t = Date.parse(sorted[i].date);
       return t >= start && t < start + step;
     });
+    const test = testIdx.map((i) => sorted[i]);
     if (test.length && train.length >= minTrain) {
       const fit = fitDixonColes(train, { asOf, halfLifeDays: opts.halfLifeDays, minMatches: minTrain });
       const table = tableStrengths(train);
       const base = baseRates(train);
       if (fit) {
-        for (const r of test) {
+        const restF = fitRestFactors(fit, train);
+        const link = fitEloLink(trainIdx.map((i) => elo[i]));
+        for (const [j, r] of test.entries()) {
+          const i = testIdx[j];
           const h = table.get(r.homeId);
           const a = table.get(r.awayId);
           if (!h || !a || h.played < minTeam || a.played < minTeam) continue;
           const pred = predictScoreline(fit, r.homeId, r.awayId);
-          if (!pred) continue;
+          const xg = expectedGoals(fit, r.homeId, r.awayId);
+          if (!pred || !xg) continue;
+          const rested = applyRest(xg, rest[i].homeRest, rest[i].awayRest, restF);
           records.push({
             date: r.date,
             outcome: outcomeOf(r),
             model: pred.probs,
+            modelRest: scorelineProbabilities(rested.home, rested.away, fit.rho).probs,
+            elo: eloProbs(elo[i].diff, link),
             baseline: probabilitiesFromDelta(teamRating(h) - teamRating(a) + HOME_ADVANTAGE),
             baseRate: base,
           });
@@ -250,34 +277,111 @@ export function fitCalibration(records: Array<{ model: Probs; outcome: Outcome }
   return { home: fit("home"), draw: fit("draw"), away: fit("away") };
 }
 
+export interface Holdout {
+  n: number;
+  /** Held-out log-loss without and with the change. */
+  without: number;
+  with: number;
+}
+
 export interface CalibrationDecision {
   adopted: boolean;
-  /** Log-loss on the held-out 30%, raw vs calibrated (fitted on the first 70%). */
   holdout: { n: number; raw: number; calibrated: number } | null;
   calibration: Calibration | null;
   reason: string;
 }
 
+/** What the production model uses, each part adopted only if it helped on held-out data. */
+export interface ModelDecision {
+  rest: { adopted: boolean; holdout: Holdout | null; reason: string };
+  elo: { weight: number; holdout: Holdout | null; reason: string };
+  calibration: CalibrationDecision;
+}
+
 export const MIN_CALIBRATION_RECORDS = 300;
 /** Calibration must beat the raw model on held-out log-loss by at least this much. */
 export const MIN_CALIBRATION_GAIN = 0.002;
+/** Rest and Elo changes must beat what they replace on held-out log-loss by this much. */
+export const MIN_FEATURE_GAIN = 0.001;
+export const ELO_WEIGHTS = [0, 0.2, 0.35, 0.5];
 
-export function decideCalibration(records: BacktestRecord[]): CalibrationDecision {
+/** Linear pool of two forecasts. */
+export function blend(a: Probs, b: Probs, wB: number): Probs {
+  return { home: (1 - wB) * a.home + wB * b.home, draw: (1 - wB) * a.draw + wB * b.draw, away: (1 - wB) * a.away + wB * b.away };
+}
+
+export const NO_DECISION: ModelDecision = {
+  rest: { adopted: false, holdout: null, reason: "no backtest yet" },
+  elo: { weight: 0, holdout: null, reason: "no backtest yet" },
+  calibration: { adopted: false, holdout: null, calibration: null, reason: "no backtest yet" },
+};
+
+/** The production forecast for a backtest record under a decision (before calibration). */
+export function combined(r: BacktestRecord, d: Pick<ModelDecision, "rest" | "elo">): Probs {
+  return blend(d.rest.adopted ? r.modelRest : r.model, r.elo, d.elo.weight);
+}
+
+export function finalForecast(r: BacktestRecord, d: ModelDecision): Probs {
+  const p = combined(r, d);
+  return d.calibration.adopted && d.calibration.calibration ? calibrate(p, d.calibration.calibration) : p;
+}
+
+const ll = (rs: BacktestRecord[], f: (r: BacktestRecord) => Probs) => score(rs.map((r) => ({ p: f(r), outcome: r.outcome }))).logLoss;
+
+/**
+ * Decides, on a strict time split (earlier 70% to choose, most recent 30% to verify):
+ * 1. the short-rest adjustment; 2. the Elo blend weight; 3. isotonic calibration.
+ */
+export function decideModel(records: BacktestRecord[]): ModelDecision {
   if (records.length < MIN_CALIBRATION_RECORDS) {
-    return { adopted: false, holdout: null, calibration: null, reason: `needs ${MIN_CALIBRATION_RECORDS}+ backtest predictions (have ${records.length})` };
+    const reason = `needs ${MIN_CALIBRATION_RECORDS}+ backtest predictions (have ${records.length})`;
+    return {
+      rest: { adopted: false, holdout: null, reason },
+      elo: { weight: 0, holdout: null, reason },
+      calibration: { adopted: false, holdout: null, calibration: null, reason },
+    };
   }
   const sorted = [...records].sort((a, b) => a.date.localeCompare(b.date));
   const cut = Math.floor(sorted.length * 0.7);
   const train = sorted.slice(0, cut);
   const test = sorted.slice(cut);
-  const cal = fitCalibration(train);
-  const raw = score(test.map((r) => ({ p: r.model, outcome: r.outcome }))).logLoss;
-  const calibrated = score(test.map((r) => ({ p: calibrate(r.model, cal), outcome: r.outcome }))).logLoss;
-  const holdout = { n: test.length, raw, calibrated };
-  if (raw - calibrated < MIN_CALIBRATION_GAIN) {
-    return { adopted: false, holdout, calibration: null, reason: "did not improve held-out log-loss" };
-  }
-  return { adopted: true, holdout, calibration: fitCalibration(sorted), reason: "improved held-out log-loss" };
+
+  // 1. Rest.
+  const restWithout = ll(test, (r) => r.model);
+  const restWith = ll(test, (r) => r.modelRest);
+  const restAdopted = restWithout - restWith >= MIN_FEATURE_GAIN;
+  const rest = {
+    adopted: restAdopted,
+    holdout: { n: test.length, without: restWithout, with: restWith },
+    reason: restAdopted ? "improved held-out log-loss" : "did not improve held-out log-loss",
+  };
+  const base = (r: BacktestRecord) => (restAdopted ? r.modelRest : r.model);
+
+  // 2. Elo weight: chosen on the earlier 70%, verified on the recent 30%.
+  const w = ELO_WEIGHTS.reduce((best, cand) => (ll(train, (r) => blend(base(r), r.elo, cand)) < ll(train, (r) => blend(base(r), r.elo, best)) ? cand : best), 0);
+  const eloWithout = ll(test, base);
+  const eloWith = ll(test, (r) => blend(base(r), r.elo, w));
+  const eloAdopted = w > 0 && eloWithout - eloWith >= MIN_FEATURE_GAIN;
+  const elo = {
+    weight: eloAdopted ? w : 0,
+    holdout: { n: test.length, without: eloWithout, with: eloWith },
+    reason: w === 0 ? "Elo did not help on the earlier data" : eloAdopted ? `blended at ${Math.round(w * 100)}%, improved held-out log-loss` : "did not improve held-out log-loss",
+  };
+
+  // 3. Calibration of the combined forecast.
+  const comb = (r: BacktestRecord) => blend(base(r), r.elo, elo.weight);
+  const asModel = (rs: BacktestRecord[]) => rs.map((r) => ({ model: comb(r), outcome: r.outcome }));
+  const cal = fitCalibration(asModel(train));
+  const raw = ll(test, comb);
+  const calibrated = ll(test, (r) => calibrate(comb(r), cal));
+  const calAdopted = raw - calibrated >= MIN_CALIBRATION_GAIN;
+  const calibration: CalibrationDecision = {
+    adopted: calAdopted,
+    holdout: { n: test.length, raw, calibrated },
+    calibration: calAdopted ? fitCalibration(asModel(sorted)) : null,
+    reason: calAdopted ? "improved held-out log-loss" : "did not improve held-out log-loss",
+  };
+  return { rest, elo, calibration };
 }
 
 /** Reliability table: predicted probability of the favourite vs how often it happened. */

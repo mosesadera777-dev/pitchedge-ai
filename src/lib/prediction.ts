@@ -21,7 +21,7 @@ import type {
  * Outputs are statistical estimates for information only — never guarantees.
  */
 
-export const MODEL_VERSION = "2.0.0";
+export const MODEL_VERSION = "2.1.0";
 
 export const HOME_ADVANTAGE = 0.3; // rating points
 const SLOPE = 0.95; // k
@@ -342,6 +342,8 @@ export interface ScorelineInput {
   awayDefence: number;
   homeAdvantage: number;
   calibrated: boolean;
+  /** Extra reasons (rest, Elo) appended after the goals-based ones. */
+  context?: string[];
 }
 
 const times = (v: number) => `${v.toFixed(2)}×`;
@@ -412,6 +414,6 @@ export function predictFromScoreline(
       topScores: s.topScores.map((t) => ({ score: `${t.home}-${t.away}`, probability: Math.round(t.p * 100) })),
       calibrated: s.calibrated,
     },
-    reasons: scorelineReasons(homeName, awayName, s, home, away),
+    reasons: [...scorelineReasons(homeName, awayName, s, home, away), ...(s.context ?? [])],
   };
 }

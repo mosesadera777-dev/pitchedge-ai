@@ -17,6 +17,7 @@
  * jackpots also pay for N−1, N−2… correct.
  */
 import type { Evidence } from "./jackpot-model";
+import type { MarketMove } from "./odds-movement";
 
 export type Outcome = "1" | "X" | "2";
 export type JackpotBadge = "ANCHOR" | "DRAW WATCH" | "UPSET ALERT" | "LOW DATA";
@@ -50,6 +51,8 @@ export interface JackpotLegInput {
   marketSource?: "live" | "user";
   /** Bookmakers in the live consensus. */
   bookmakers?: number;
+  /** Live consensus change since we first saw this event (display only). */
+  marketMove?: MarketMove;
   /** Model expected goals, when both teams have data. */
   expectedGoals?: { home: number; away: number };
   /** Model evidence used to explain the pick. */
@@ -244,6 +247,18 @@ export function pickReasons(leg: JackpotLegInput, pick: Outcome, rule: PickRule 
   return reasons.slice(0, 2);
 }
 
+/** One line when the live price has moved ≥ 5 pts since we first saw it. Never changes the pick. */
+export function moveReason(leg: Pick<JackpotLegInput, "marketMove" | "home" | "away">): string[] {
+  const m = leg.marketMove;
+  if (!m?.flagged) return [];
+  const o = m.biggest.outcome;
+  const name = o === "home" ? leg.home : o === "away" ? leg.away : "the draw";
+  const pts = Math.round(Math.abs(m.biggest.change) * 100);
+  return [
+    `Market move: ${name} ${m.biggest.change > 0 ? "shortened" : "drifted"} ${pts} pts (${pct(m.opening[o])} → ${pct(m.opening[o] + m.biggest.change)}) since first seen — possible team news; check before kickoff`,
+  ];
+}
+
 /** P(exactly k of the legs are correct), for independent legs with success probabilities q. */
 export function correctCountDistribution(q: number[]): number[] {
   let dist = [1];
@@ -277,7 +292,7 @@ export function analyzeJackpot(inputs: JackpotLegInput[]): JackpotAnalysis {
       pickProbability: probOf(l.probs, pick),
       uncertainty: uncertainty(l.probs),
       badges: classifyLeg(l, pick),
-      reasons: pickReasons(l, pick, rule),
+      reasons: [...pickReasons(l, pick, rule), ...moveReason(l)],
     };
   });
 
