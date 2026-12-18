@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  allocateCovers,
   analyzeJackpot,
   atLeast,
   classifyLeg,
@@ -10,9 +9,10 @@ import {
   normalizeProbs,
   parseAnalyzeRequest,
   parseJackpotText,
+  pickOutcome,
+  pickReasons,
   uncertainty,
   type JackpotLegInput,
-  type Probs,
 } from "@/src/lib/jackpot";
 
 const leg = (home: number, draw: number, away: number, over: Partial<JackpotLegInput> = {}): JackpotLegInput => ({
@@ -35,7 +35,7 @@ describe("probability inputs", () => {
 
   it("normalises invalid splits", () => {
     expect(normalizeProbs({ home: 2, draw: 1, away: 1 })).toEqual({ home: 0.5, draw: 0.25, away: 0.25 });
-    expect(normalizeProbs({ home: -1, draw: Number.NaN, away: 0 })).toEqual({ home: 0.45, draw: 0.27, away: 0.28 });
+    expect(normalizeProbs({ home: -1, draw: Number.NaN, away: 0 })).toEqual({ home: 1 / 3, draw: 1 / 3, away: 1 / 3 });
   });
 
   it("measures uncertainty between 0 and 1", () => {
@@ -45,80 +45,56 @@ describe("probability inputs", () => {
 });
 
 describe("leg classification", () => {
-  it("flags anchors, draws and upsets", () => {
-    expect(classifyLeg(leg(0.72, 0.17, 0.11)).badges).toContain("ANCHOR");
-    expect(classifyLeg(leg(0.72, 0.17, 0.11, { confidence: 30, source: "model" })).badges).not.toContain("ANCHOR");
-    expect(classifyLeg(leg(0.36, 0.3, 0.34)).badges).toContain("DRAW WATCH");
-    expect(classifyLeg(leg(0.48, 0.24, 0.28)).badges).toContain("UPSET ALERT");
-    expect(classifyLeg(leg(0.48, 0.24, 0.28)).badges).not.toContain("ANCHOR");
+  it("flags anchors, draws, upsets and low data", () => {
+    expect(classifyLeg(leg(0.72, 0.17, 0.11))).toContain("ANCHOR");
+    expect(classifyLeg(leg(0.72, 0.17, 0.11, { confidence: 30 }))).not.toContain("ANCHOR");
+    expect(classifyLeg(leg(0.72, 0.17, 0.11, { confidence: 30 }))).toContain("LOW DATA");
+    expect(classifyLeg(leg(0.36, 0.3, 0.34))).toContain("DRAW WATCH");
+    expect(classifyLeg(leg(0.46, 0.24, 0.3))).toContain("UPSET ALERT");
+    expect(classifyLeg(leg(0.5, 0.25, 0.25, { source: "partial" }))).toContain("LOW DATA");
+    expect(classifyLeg(leg(0.45, 0.24, 0.31, { source: "none", confidence: 5 }))).toEqual(["LOW DATA"]);
   });
 
   it("raises an upset alert when the market disagrees with the model", () => {
     const l = leg(0.5, 0.25, 0.25, { source: "blend", marketProbs: { home: 0.3, draw: 0.25, away: 0.45 } });
-    expect(classifyLeg(l).badges).toContain("UPSET ALERT");
-  });
-
-  it("warns about prior-only legs", () => {
-    expect(classifyLeg(leg(0.45, 0.27, 0.28, { source: "prior", confidence: 20 })).reasons.join(" ")).toMatch(/priors/);
+    expect(classifyLeg(l)).toContain("UPSET ALERT");
   });
 });
 
-describe("cover allocation", () => {
-  const brute = (probs: Probs[], D: number, T: number) => {
-    // Exhaustive search over {1,2,3}^n for small n.
-    let best = -1;
-    const n = probs.length;
-    const total = 3 ** n;
-    for (let code = 0; code < total; code++) {
-      let c = code;
-      let d = 0;
-      let t = 0;
-      let p = 1;
-      for (let i = 0; i < n; i++) {
-        const cover = (c % 3) + 1;
-        c = Math.floor(c / 3);
-        const s = [probs[i].home, probs[i].draw, probs[i].away].sort((a, b) => b - a);
-        if (cover === 2) d++;
-        if (cover === 3) t++;
-        p *= cover === 1 ? s[0] : cover === 2 ? s[0] + s[1] : 1;
-      }
-      if (d <= D && t <= T) best = Math.max(best, p);
-    }
-    return best;
-  };
-
-  it("matches an exhaustive search", () => {
-    const probs: Probs[] = [
-      { home: 0.7, draw: 0.2, away: 0.1 },
-      { home: 0.38, draw: 0.3, away: 0.32 },
-      { home: 0.5, draw: 0.25, away: 0.25 },
-      { home: 0.2, draw: 0.25, away: 0.55 },
-      { home: 0.45, draw: 0.28, away: 0.27 },
-      { home: 0.62, draw: 0.22, away: 0.16 },
-    ];
-    for (const [D, T] of [[0, 0], [1, 0], [2, 1], [3, 0], [0, 2], [6, 6]]) {
-      const covers = allocateCovers(probs, D, T);
-      const p = covers.reduce<number>((acc, c, i) => {
-        const s = [probs[i].home, probs[i].draw, probs[i].away].sort((a, b) => b - a);
-        return acc * (c === 1 ? s[0] : c === 2 ? s[0] + s[1] : 1);
-      }, 1);
-      expect(p).toBeCloseTo(brute(probs, D, T), 10);
-      expect(covers.filter((c) => c === 2).length).toBeLessThanOrEqual(D);
-      expect(covers.filter((c) => c === 3).length).toBeLessThanOrEqual(T);
-    }
+describe("single-outcome picks", () => {
+  it("always commits to exactly one outcome: the most likely", () => {
+    expect(pickOutcome({ home: 0.5, draw: 0.3, away: 0.2 })).toBe("1");
+    expect(pickOutcome({ home: 0.3, draw: 0.38, away: 0.32 })).toBe("X");
+    expect(pickOutcome({ home: 0.2, draw: 0.25, away: 0.55 })).toBe("2");
+    expect(pickOutcome({ home: 0.4, draw: 0.2, away: 0.4 })).toBe("1"); // ties break 1 → X → 2
   });
 
-  it("spends covers on the most uncertain legs, not the anchors", () => {
-    const covers = allocateCovers(
-      [
-        { home: 0.8, draw: 0.12, away: 0.08 },
-        { home: 0.36, draw: 0.32, away: 0.32 },
-        { home: 0.75, draw: 0.15, away: 0.1 },
+  it("explains why the pick beats the other two, citing evidence for it", () => {
+    const l = leg(0.52, 0.27, 0.21, {
+      home: "Gent",
+      away: "Mechelen",
+      evidence: [
+        { favours: "away", text: "irrelevant away evidence", weight: 0.9 },
+        { favours: "home", text: "Venue split: Gent 7W-1D-0L at home vs Mechelen 1W-2D-5L away", weight: 0.7 },
+        { favours: "home", text: "weaker home evidence", weight: 0.2 },
       ],
-      1,
-      0
-    );
-    expect(covers).toEqual([1, 2, 1]);
+    });
+    const reasons = pickReasons(l, "1");
+    expect(reasons).toHaveLength(2);
+    expect(reasons[0]).toMatch(/Venue split/);
+    expect(reasons[1]).toMatch(/52% for Gent vs 27% draw and 21% Mechelen — 25 pts clear/);
+  });
+
+  it("gives a draw-specific reason when the draw is picked", () => {
+    const reasons = pickReasons(leg(0.32, 0.36, 0.32), "X");
+    expect(reasons[0]).toMatch(/Evenly matched/);
+    expect(reasons.length).toBeLessThanOrEqual(2);
+  });
+
+  it("is upfront when no data was found", () => {
+    const reasons = pickReasons(leg(0.44, 0.28, 0.28, { source: "none", confidence: 5, dataGaps: ["\"X FC\" wasn't found"] }), "1");
+    expect(reasons[0]).toMatch(/No team data or odds found/);
+    expect(reasons[1]).toMatch(/wasn't found/);
   });
 });
 
@@ -135,45 +111,47 @@ describe("correct-count distribution", () => {
 describe("full analysis", () => {
   const slate: JackpotLegInput[] = [
     leg(0.72, 0.17, 0.11),
-    leg(0.36, 0.31, 0.33),
+    leg(0.33, 0.35, 0.32),
     leg(0.48, 0.24, 0.28),
     leg(0.25, 0.25, 0.5),
     leg(0.66, 0.2, 0.14),
     ...Array.from({ length: 8 }, () => leg(0.55, 0.25, 0.2)),
   ];
 
-  it("analyses a 13-leg slate holistically", () => {
-    const a = analyzeJackpot(slate, { maxDoubles: 3, maxTriples: 0 });
+  it("gives every leg a single pick and reports the ticket distribution", () => {
+    const a = analyzeJackpot(slate);
     const s = a.summary;
     expect(s.legs).toBe(13);
-    expect(s.doublesUsed).toBe(3);
-    expect(s.combinations).toBe(8);
-    expect(s.ticketProbability).toBeGreaterThan(s.singleLineProbability);
+    expect(a.legs.map((l) => l.pick).slice(0, 4)).toEqual(["1", "X", "1", "2"]);
+    expect(a.legs[1].pickLabel).toBe("Draw");
+    expect(a.legs[3].pickLabel).toBe("Away");
+    expect(s.picks).toEqual({ home: 11, draw: 1, away: 1 });
+    for (const l of a.legs) {
+      expect(["1", "X", "2"]).toContain(l.pick);
+      expect(l.reasons.length).toBeGreaterThanOrEqual(1);
+      expect(l.reasons.length).toBeLessThanOrEqual(2);
+      expect(l.confidence).toBeGreaterThanOrEqual(1);
+      expect(l.confidence).toBeLessThanOrEqual(100);
+    }
+    const product = a.legs.reduce((p, l) => p * l.pickProbability, 1);
+    expect(s.ticketProbability).toBeCloseTo(product, 12);
     expect(s.atLeast.map((x) => x.correct)).toEqual([13, 12, 11, 10]);
     expect(s.atLeast[0].probability).toBeCloseTo(s.ticketProbability, 10);
     for (let i = 1; i < s.atLeast.length; i++) expect(s.atLeast[i].probability).toBeGreaterThan(s.atLeast[i - 1].probability);
-    // Covered legs carry the badge and two outcomes; anchors stay single picks.
-    for (const l of a.legs) {
-      if (l.selection.length === 2) expect(l.badges).toContain("DOUBLE CHANCE COVER");
-      if (l.badges.includes("ANCHOR")) expect(l.selection).toHaveLength(1);
-    }
     expect(a.legs[0].badges).toContain("ANCHOR");
-    expect(a.legs[1].selection).toHaveLength(2); // the 36/31/33 leg deserves cover
   });
 
-  it("supports full covers and a zero budget", () => {
-    const full = analyzeJackpot(slate, { maxDoubles: 0, maxTriples: 1 });
-    expect(full.summary.triplesUsed).toBe(1);
-    expect(full.legs.find((l) => l.selection.length === 3)?.badges).toContain("FULL COVER");
-    const none = analyzeJackpot(slate, { maxDoubles: 0, maxTriples: 0 });
-    expect(none.summary.combinations).toBe(1);
-    expect(none.summary.ticketProbability).toBeCloseTo(none.summary.singleLineProbability, 12);
+  it("never emits double-chance selections", () => {
+    const text = JSON.stringify(analyzeJackpot(slate));
+    expect(text).not.toMatch(/"1X"|"X2"|"12"|DOUBLE CHANCE|FULL COVER|selectionLabel/);
   });
 
-  it("exports a ticket summary with the disclaimer", () => {
-    const text = formatJackpotTicket("SportPesa Mega Jackpot", analyzeJackpot(slate, { maxDoubles: 2, maxTriples: 0 }));
-    expect(text).toMatch(/SportPesa Mega Jackpot analysis \(13 legs, 4 combinations\)/);
-    expect(text.split("\n").filter((l) => /→/.test(l))).toHaveLength(13);
+  it("exports a single-line ticket with reasons and the disclaimer", () => {
+    const text = formatJackpotTicket("SportPesa Mega Jackpot", analyzeJackpot(slate));
+    expect(text).toMatch(/SportPesa Mega Jackpot picks \(13 legs, single line\)/);
+    const pickLines = text.split("\n").filter((l) => /→/.test(l));
+    expect(pickLines).toHaveLength(13);
+    expect(pickLines[0]).toMatch(/→ 1 \(Home\)  1 72% \| X 17% \| 2 11% · confidence 70/);
     expect(text).toMatch(/not betting advice/);
   });
 });
@@ -202,8 +180,9 @@ describe("input parsing and validation", () => {
   });
 
   it("validates analyze requests strictly", () => {
+    // Legacy cover fields from cached clients are accepted but ignored.
     const ok = parseAnalyzeRequest({ operator: "Betika Grand Jackpot", fixtures: [{ home: "A", away: "B", odds: [2, 3, 4] }], doubles: 2 });
-    expect(ok).toMatchObject({ ok: true, value: { operator: "Betika Grand Jackpot", maxDoubles: 2, maxTriples: 0, demo: false } });
+    expect(ok).toEqual({ ok: true, value: { operator: "Betika Grand Jackpot", fixtures: [{ home: "A", away: "B", odds: [2, 3, 4] }], demo: false } });
     expect(parseAnalyzeRequest({ fixtures: [{ home: "A", away: "B" }] })).toMatchObject({ ok: true, value: { operator: "Custom jackpot" } });
 
     const bad: unknown[] = [

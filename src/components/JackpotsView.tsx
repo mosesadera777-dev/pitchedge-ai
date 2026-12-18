@@ -37,9 +37,26 @@ const BADGE_STYLE: Record<JackpotBadge, string> = {
   ANCHOR: "bg-emerald-500/15 text-emerald-300 ring-emerald-500/30",
   "DRAW WATCH": "bg-slate-500/20 text-slate-200 ring-slate-400/30",
   "UPSET ALERT": "bg-rose-500/15 text-rose-300 ring-rose-500/30",
-  "DOUBLE CHANCE COVER": "bg-sky-500/15 text-sky-300 ring-sky-500/30",
-  "FULL COVER": "bg-violet-500/15 text-violet-300 ring-violet-500/30",
+  "LOW DATA": "bg-amber-500/15 text-amber-300 ring-amber-500/30",
 };
+
+const SOURCE_LABEL: Record<JackpotLeg["source"], string> = {
+  model: "team data",
+  partial: "one team's data",
+  blend: "team data + odds",
+  odds: "odds only",
+  none: "no data found",
+};
+
+const PICK_STYLE: Record<Outcome, string> = {
+  "1": "bg-emerald-400 text-slate-950",
+  X: "bg-slate-300 text-slate-950",
+  "2": "bg-sky-400 text-slate-950",
+};
+
+function confidenceTone(c: number) {
+  return c >= 65 ? "text-emerald-300" : c >= 40 ? "text-amber-300" : "text-rose-300";
+}
 
 interface SlateResponse {
   source: string;
@@ -52,7 +69,7 @@ const pctText = (v: number) => (v < 0.001 ? `${(v * 100).toFixed(4)}%` : v < 0.0
 
 function OutcomeBar({ leg }: { leg: JackpotLeg }) {
   const seg = (o: Outcome, v: number, color: string, label: string) => {
-    const picked = leg.selection.includes(o);
+    const picked = leg.pick === o;
     return (
       <div
         style={{ width: `${Math.max(v * 100, 6)}%` }}
@@ -69,7 +86,7 @@ function OutcomeBar({ leg }: { leg: JackpotLeg }) {
     <div
       className="flex w-full gap-0.5 overflow-hidden rounded-md"
       role="img"
-      aria-label={`Home ${Math.round(leg.probs.home * 100)}%, draw ${Math.round(leg.probs.draw * 100)}%, away ${Math.round(leg.probs.away * 100)}%; selection ${leg.selectionLabel}`}
+      aria-label={`Home ${Math.round(leg.probs.home * 100)}%, draw ${Math.round(leg.probs.draw * 100)}%, away ${Math.round(leg.probs.away * 100)}%; pick ${leg.pick}`}
     >
       {seg("1", leg.probs.home, "bg-emerald-400", leg.home)}
       {seg("X", leg.probs.draw, "bg-slate-400", "Draw")}
@@ -80,39 +97,61 @@ function OutcomeBar({ leg }: { leg: JackpotLeg }) {
 
 function LegCard({ leg }: { leg: JackpotLeg }) {
   const ko = leg.kickoff ? formatKickoff(leg.kickoff) : null;
+  const p = (v: number) => `${Math.round(v * 100)}%`;
   return (
     <li className="space-y-2.5 px-4 py-3.5 sm:px-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="text-[11px] text-slate-500">
             <span className="mr-1.5 font-semibold text-slate-400">#{leg.index + 1}</span>
-            {[leg.league, ko ? `${ko.day} ${ko.time}` : null, leg.source === "model" ? "model" : leg.source === "blend" ? "model + odds" : leg.source === "odds" ? "odds only" : "priors only"]
-              .filter(Boolean)
-              .join(" · ")}
+            {[leg.league, ko ? `${ko.day} ${ko.time}` : null, SOURCE_LABEL[leg.source]].filter(Boolean).join(" · ")}
           </div>
           <div className="truncate text-sm font-medium text-white">
             {leg.home} <span className="text-slate-500">vs</span> {leg.away}
           </div>
         </div>
-        <div className="shrink-0 text-right">
-          <div className="rounded-lg bg-slate-800 px-2.5 py-1 text-sm font-bold tracking-wider text-white">{leg.selectionLabel}</div>
-          <div className="mt-0.5 text-[10px] tabular-nums text-slate-400">{Math.round(leg.selectionProbability * 100)}% covered</div>
+        <div className="flex shrink-0 items-center gap-2 text-right">
+          <div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-500">Final pick</div>
+            <div className="max-w-[9rem] truncate text-xs font-semibold text-white">{leg.pick === "X" ? "Draw" : `${leg.pickLabel} win`}</div>
+          </div>
+          <div
+            className={`flex h-9 w-9 items-center justify-center rounded-lg text-base font-black ${PICK_STYLE[leg.pick]}`}
+            aria-label={`Pick ${leg.pick}`}
+          >
+            {leg.pick}
+          </div>
         </div>
       </div>
       <OutcomeBar leg={leg} />
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
+        <span className="tabular-nums text-slate-300">
+          1 <strong className="text-white">{p(leg.probs.home)}</strong> | X <strong className="text-white">{p(leg.probs.draw)}</strong> | 2{" "}
+          <strong className="text-white">{p(leg.probs.away)}</strong>
+        </span>
+        <span className="tabular-nums text-slate-400">
+          Confidence <strong className={confidenceTone(leg.confidence)}>{leg.confidence}</strong>/100
+        </span>
         {leg.badges.map((b) => (
           <span key={b} className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide ring-1 ring-inset ${BADGE_STYLE[b]}`}>
             {b}
           </span>
         ))}
-        <span className="rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 ring-1 ring-inset ring-slate-800">confidence {leg.confidence}</span>
       </div>
-      <ul className="space-y-0.5 text-[11px] leading-relaxed text-slate-400">
-        {leg.reasons.map((r) => (
-          <li key={r}>• {r}</li>
-        ))}
-      </ul>
+      <div>
+        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Key reason</div>
+        <ul className="mt-0.5 space-y-0.5 text-[11px] leading-relaxed text-slate-300">
+          {leg.reasons.map((r) => (
+            <li key={r}>• {r}</li>
+          ))}
+        </ul>
+      </div>
+      {(leg.dataSources?.length || leg.dataGaps?.length) ? (
+        <p className="text-[10px] leading-relaxed text-slate-500">
+          {leg.dataSources?.length ? <>Data: {leg.dataSources.join(" · ")}</> : null}
+          {leg.dataGaps?.length ? <span className="block text-amber-300/80">Missing: {leg.dataGaps.join(" · ")}</span> : null}
+        </p>
+      ) : null}
     </li>
   );
 }
@@ -141,8 +180,7 @@ function Summary({ result }: { result: AnalyzeResponse }) {
         <div>
           <h2 className="text-sm font-semibold text-white">{result.operator}</h2>
           <p className="text-[11px] text-slate-500">
-            {s.legs} legs · {s.combinations} combination{s.combinations === 1 ? "" : "s"} ({s.doublesUsed} double
-            {s.doublesUsed === 1 ? "" : "s"}, {s.triplesUsed} full cover{s.triplesUsed === 1 ? "" : "s"})
+            {s.legs} legs · one pick each · {s.picks.home}× 1 · {s.picks.draw}× X · {s.picks.away}× 2
           </p>
         </div>
         <div className="flex gap-2">
@@ -156,10 +194,10 @@ function Summary({ result }: { result: AnalyzeResponse }) {
         </div>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        {stat("Ticket probability", pctText(s.ticketProbability), "text-emerald-300")}
-        {stat("Single line", pctText(s.singleLineProbability))}
+        {stat(`All ${s.legs} correct`, pctText(s.ticketProbability), "text-emerald-300")}
         {stat("Expected correct", `${s.expectedCorrect.toFixed(1)} / ${s.legs}`)}
-        {stat("Anchors · draws · upsets", `${s.anchors} · ${s.drawWatch} · ${s.upsetAlerts}`)}
+        {stat("Average confidence", `${s.averageConfidence}/100`, confidenceTone(s.averageConfidence))}
+        {stat("Anchors · upsets · low data", `${s.anchors} · ${s.upsetAlerts} · ${s.lowData}`)}
       </div>
       <div className="flex flex-wrap gap-2 text-[11px]">
         {s.atLeast.map((a) => (
@@ -179,12 +217,10 @@ function Summary({ result }: { result: AnalyzeResponse }) {
 
 export default function JackpotsView() {
   const [mode] = useDataMode();
-  const ids = { operator: useId(), size: useId(), text: useId(), doubles: useId(), triples: useId() };
+  const ids = { operator: useId(), size: useId(), text: useId() };
   const [operator, setOperator] = useState("");
   const [size, setSize] = useState(13);
   const [text, setText] = useState("");
-  const [doubles, setDoubles] = useState(3);
-  const [triples, setTriples] = useState(0);
   const [slateInfo, setSlateInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState<"slate" | "analyze" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -228,8 +264,6 @@ export default function JackpotsView() {
         body: JSON.stringify({
           operator: operator.trim() || undefined,
           fixtures: parsed.fixtures,
-          doubles,
-          triples,
           demo: mode === "demo",
         }),
       });
@@ -316,50 +350,28 @@ export default function JackpotsView() {
           )}
         </div>
 
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <label htmlFor={ids.doubles} className="mb-1 block text-xs font-medium text-slate-300">Double-chance covers</label>
-            <select id={ids.doubles} value={doubles} onChange={(e) => setDoubles(Number(e.target.value))} className={inputCls}>
-              {Array.from({ length: 11 }, (_, i) => (
-                <option key={i} value={i}>{i} (×{2 ** i} lines)</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label htmlFor={ids.triples} className="mb-1 block text-xs font-medium text-slate-300">Full 1X2 covers</label>
-            <select id={ids.triples} value={triples} onChange={(e) => setTriples(Number(e.target.value))} className={inputCls}>
-              {Array.from({ length: 6 }, (_, i) => (
-                <option key={i} value={i}>{i} (×{3 ** i} lines)</option>
-              ))}
-            </select>
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="max-w-xl text-[11px] text-slate-500">
+            Every match gets exactly one pick — <strong className="text-slate-300">1</strong> home win,{" "}
+            <strong className="text-slate-300">X</strong> draw or <strong className="text-slate-300">2</strong> away win — the
+            most likely outcome from real team data: league tables, home/away records, recent form and head-to-head,
+            looked up for lower and non-major leagues too.
+          </p>
           <button
             type="button"
             onClick={() => void analyze()}
             disabled={busy !== null}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
           >
             {busy === "analyze" ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />} Analyze jackpot
           </button>
         </div>
-        <p className="text-[11px] text-slate-500">
-          Covers multiply the number of lines you would need to buy. The optimizer places them where they add the most
-          ticket probability — usually the draw-prone and upset-prone legs.
-        </p>
         {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
       </section>
 
       {result ? (
         <>
           <Summary result={result} />
-          {result.analysis.summary.recommendedDoubles !== result.analysis.summary.doublesUsed && (
-            <p className="flex items-start gap-2 text-[11px] text-slate-400">
-              <Info size={12} className="mt-0.5 shrink-0" />
-              {result.analysis.summary.recommendedDoubles} leg{result.analysis.summary.recommendedDoubles === 1 ? " is" : "s are"} flagged
-              draw- or upset-prone; {result.analysis.summary.recommendedDoubles} double-chance cover
-              {result.analysis.summary.recommendedDoubles === 1 ? "" : "s"} would protect them.
-            </p>
-          )}
           <section className="overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-900/40" aria-label="Jackpot legs">
             <ol className="divide-y divide-slate-800/60">
               {result.analysis.legs.map((leg) => (
@@ -372,10 +384,12 @@ export default function JackpotsView() {
         <div className="flex items-start gap-3 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 px-5 py-6 text-xs leading-relaxed text-slate-400">
           <Trophy size={18} className="mt-0.5 shrink-0 text-slate-500" />
           <p>
-            Paste your operator&apos;s fixture list or auto-load a weekend slate, then analyze. Each leg is classified as an{" "}
-            <strong className="text-emerald-300">ANCHOR</strong>, <strong className="text-slate-200">DRAW WATCH</strong> or{" "}
-            <strong className="text-rose-300">UPSET ALERT</strong>, and your cover budget is spent exactly where it raises
-            the chance of a winning ticket the most.
+            Paste your operator&apos;s fixture list or auto-load a weekend slate, then analyze. Each match gets one final
+            pick (<strong className="text-white">1</strong>, <strong className="text-white">X</strong> or{" "}
+            <strong className="text-white">2</strong>) with its 1X2 probabilities, a confidence score and the key reason it
+            beats the other two outcomes. Legs are flagged <strong className="text-emerald-300">ANCHOR</strong>,{" "}
+            <strong className="text-slate-200">DRAW WATCH</strong>, <strong className="text-rose-300">UPSET ALERT</strong> or{" "}
+            <strong className="text-amber-300">LOW DATA</strong>.
           </p>
         </div>
       )}

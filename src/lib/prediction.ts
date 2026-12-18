@@ -22,7 +22,7 @@ import type {
 
 export const MODEL_VERSION = "1.0.0";
 
-const HOME_ADVANTAGE = 0.3; // rating points
+export const HOME_ADVANTAGE = 0.3; // rating points
 const SLOPE = 0.95; // k
 const DRAW_BAND = 0.5; // c
 /** Share of the league-average prior blended into every prediction (guards against overconfidence). */
@@ -100,17 +100,26 @@ export function outcomeProbabilities(
     const [h, d, a] = toWholePercentages([PRIOR.home, PRIOR.draw, PRIOR.away]);
     return { home: h, draw: d, away: a };
   }
-  const delta = teamRating(home) - teamRating(away) + HOME_ADVANTAGE;
+  const p = probabilitiesFromDelta(teamRating(home) - teamRating(away) + HOME_ADVANTAGE);
+  const [h, d, a] = toWholePercentages([p.home, p.draw, p.away]);
+  return { home: h, draw: d, away: a };
+}
+
+/**
+ * Fractional 1X2 split (sums to 1) for a rating gap that already includes any home
+ * advantage. Same ordered-logit curve and prior shrinkage as every match prediction.
+ */
+export function probabilitiesFromDelta(delta: number): { home: number; draw: number; away: number } {
   const rawHome = sigmoid(SLOPE * delta - DRAW_BAND);
   const rawAway = sigmoid(-SLOPE * delta - DRAW_BAND);
   const rawDraw = 1 - rawHome - rawAway;
   const blend = (model: number, prior: number) =>
     Math.max(MIN_OUTCOME_PROB, (1 - PRIOR_SHRINK) * model + PRIOR_SHRINK * prior);
-  const pHome = blend(rawHome, PRIOR.home);
-  const pDraw = blend(rawDraw, PRIOR.draw);
-  const pAway = blend(rawAway, PRIOR.away);
-  const [h, d, a] = toWholePercentages([pHome, pDraw, pAway]);
-  return { home: h, draw: d, away: a };
+  const home = blend(rawHome, PRIOR.home);
+  const draw = blend(rawDraw, PRIOR.draw);
+  const away = blend(rawAway, PRIOR.away);
+  const sum = home + draw + away;
+  return { home: home / sum, draw: draw / sum, away: away / sum };
 }
 
 /** Expected goals for each side: attack vs opposing defence, with a home-advantage split. */

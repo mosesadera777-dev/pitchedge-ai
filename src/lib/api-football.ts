@@ -1,6 +1,6 @@
-import { normalizePosition } from "./player-props";
+import { normalizePosition, normalizeTeamName, teamNamesMatch } from "./player-props";
 import type { LayeredCache } from "./edge-cache";
-import type { PlayerSeasonStats } from "../types/football";
+import type { FormResult, PlayerSeasonStats, TeamStrength } from "../types/football";
 
 /**
  * API-Football (api-sports.io) v3 client for season player statistics.
@@ -140,6 +140,172 @@ export function mergePlayerLists(lists: PlayerSeasonStats[][]): PlayerSeasonStat
   return [...byId.values()];
 }
 
+/* ---------------- Teams, standings, head-to-head (jackpot lookups) ---------------- */
+
+export interface RawTeamSearchEntry {
+  team?: { id?: number; name?: string; country?: string; national?: boolean };
+}
+
+export interface TeamRef {
+  id: number;
+  name: string;
+  country: string | null;
+}
+
+/** API-Football's team search accepts letters, digits and spaces only (3+ characters). */
+export function teamSearchTerm(name: string): string | null {
+  const term = name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^A-Za-z0-9 ]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return term.length >= 3 ? term.slice(0, 40) : null;
+}
+
+/**
+ * Picks the club a search result most likely means: an exact (normalised) name match
+ * first, then a whole-word match, preferring the given country. National teams are skipped.
+ */
+export function chooseTeam(entries: RawTeamSearchEntry[], name: string, countryHint?: string | null): TeamRef | null {
+  const clubs = entries
+    .map((e) => e.team)
+    .filter((t): t is { id: number; name: string; country?: string; national?: boolean } =>
+      Boolean(t && typeof t.id === "number" && typeof t.name === "string" && !t.national)
+    );
+  const target = normalizeTeamName(name);
+  const rank = (t: { name: string; country?: string }) =>
+    (normalizeTeamName(t.name) === target ? 2 : teamNamesMatch(t.name, name) ? 1 : 0) +
+    (countryHint && t.country === countryHint ? 0.5 : 0);
+  const best = clubs.map((t) => ({ t, r: rank(t) })).filter((x) => x.r >= 1).sort((a, b) => b.r - a.r)[0];
+  return best ? { id: best.t.id, name: best.t.name, country: best.t.country ?? null } : null;
+}
+
+interface RawRecord {
+  played?: number | null;
+  win?: number | null;
+  draw?: number | null;
+  lose?: number | null;
+  goals?: { for?: number | null; against?: number | null };
+}
+
+interface RawStandingEntry {
+  rank?: number;
+  team?: { id?: number; name?: string };
+  points?: number;
+  form?: string | null;
+  all?: RawRecord;
+  home?: RawRecord;
+  away?: RawRecord;
+}
+
+export interface RawLeagueStandings {
+  league?: { id?: number; name?: string; country?: string; season?: number; standings?: RawStandingEntry[][] };
+}
+
+export interface ApiVenueRecord {
+  played: number;
+  won: number;
+  draw: number;
+  lost: number;
+  goalsFor: number;
+  goalsAgainst: number;
+}
+
+export interface TeamSeasonStanding {
+  teamId: number;
+  teamName: string;
+  league: string;
+  country: string | null;
+  overall: TeamStrength;
+  home: ApiVenueRecord | null;
+  away: ApiVenueRecord | null;
+}
+
+const int = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.round(v) : 0);
+
+function venueRecord(r: RawRecord | undefined): ApiVenueRecord | null {
+  if (!r || !int(r.played)) return null;
+  return {
+    played: int(r.played),
+    won: int(r.win),
+    draw: int(r.draw),
+    lost: int(r.lose),
+    goalsFor: int(r.goals?.for),
+    goalsAgainst: int(r.goals?.against),
+  };
+}
+
+/** API-Football form strings are unseparated, e.g. "WWDLW". */
+export function parseCompactForm(raw: unknown): FormResult[] {
+  if (typeof raw !== "string") return [];
+  return [...raw.toUpperCase()].filter((c): c is FormResult => c === "W" || c === "D" || c === "L").slice(-10);
+}
+
+/**
+ * A team's row from `/standings?team=…&season=…`. When the team appears in several
+ * competitions (league + cup groups), the one with the most games played is its league.
+ */
+export function parseTeamStanding(entries: RawLeagueStandings[], teamId: number): TeamSeasonStanding | null {
+  let best: TeamSeasonStanding | null = null;
+  for (const e of entries) {
+    const league = e.league;
+    for (const group of league?.standings ?? []) {
+      for (const row of group ?? []) {
+        if (row.team?.id !== teamId) continue;
+        const all = venueRecord(row.all);
+        if (!all) continue;
+        if (best && best.overall.played >= all.played) continue;
+        const g = Math.max(1, all.played);
+        best = {
+          teamId,
+          teamName: row.team?.name ?? "",
+          league: league?.name ?? "League",
+          country: league?.country ?? null,
+          overall: {
+            position: int(row.rank),
+            played: all.played,
+            ppg: (typeof row.points === "number" ? row.points : all.won * 3 + all.draw) / g,
+            gfPerGame: all.goalsFor / g,
+            gaPerGame: all.goalsAgainst / g,
+            form: parseCompactForm(row.form),
+          },
+          home: venueRecord(row.home),
+          away: venueRecord(row.away),
+        };
+      }
+    }
+  }
+  return best;
+}
+
+export interface RawFixtureEntry {
+  fixture?: { status?: { short?: string } };
+  teams?: { home?: { id?: number }; away?: { id?: number } };
+  goals?: { home?: number | null; away?: number | null };
+  score?: { fulltime?: { home?: number | null; away?: number | null } };
+}
+
+const FINISHED = new Set(["FT", "AET", "PEN"]);
+
+/** Head-to-head counts from the perspective of `homeId` (this fixture's home team). */
+export function parseHeadToHead(entries: RawFixtureEntry[], homeId: number): { played: number; homeWins: number; draws: number; awayWins: number } {
+  const out = { played: 0, homeWins: 0, draws: 0, awayWins: 0 };
+  for (const e of entries) {
+    if (!FINISHED.has(e.fixture?.status?.short ?? "")) continue;
+    // 90-minute score where available (extra time doesn't count for 1X2).
+    const s = e.score?.fulltime && typeof e.score.fulltime.home === "number" ? e.score.fulltime : e.goals;
+    if (typeof s?.home !== "number" || typeof s?.away !== "number") continue;
+    const ourGoals = e.teams?.home?.id === homeId ? s.home : s.away;
+    const theirGoals = e.teams?.home?.id === homeId ? s.away : s.home;
+    out.played += 1;
+    if (ourGoals > theirGoals) out.homeWins += 1;
+    else if (ourGoals < theirGoals) out.awayWins += 1;
+    else out.draws += 1;
+  }
+  return out;
+}
+
 /* ---------------- Client ---------------- */
 
 export interface QuotaState {
@@ -201,7 +367,7 @@ export function createApiFootballClient(deps: ApiFootballDeps) {
     return true;
   }
 
-  async function call(path: string): Promise<RawPlayerEntry[]> {
+  async function call<T = RawPlayerEntry>(path: string): Promise<T[]> {
     if (!deps.key) throw new ApiFootballError("API_FOOTBALL_KEY is not configured", "config");
     const quota = await readQuota();
     if (quota && quota.remaining <= reserve) {
@@ -239,7 +405,7 @@ export function createApiFootballClient(deps: ApiFootballDeps) {
       if (error.kind === "quota") await writeQuota(0, Number.isFinite(limit) ? limit : null);
       throw error;
     }
-    return Array.isArray(body.response) ? (body.response as RawPlayerEntry[]) : [];
+    return Array.isArray(body.response) ? (body.response as T[]) : [];
   }
 
   async function leaderboard(board: Leaderboard, leagueCode: string, season: number) {

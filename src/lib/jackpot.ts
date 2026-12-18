@@ -1,22 +1,25 @@
 /**
- * Jackpot analyzer.
+ * Jackpot analyzer — strict single-outcome picks.
  *
- * Works on 1X2 probabilities for every leg of a jackpot slate and looks at the ticket as
- * a whole:
- *  - classifies each leg (ANCHOR, DRAW WATCH, UPSET ALERT);
- *  - allocates a limited budget of double-chance and full (1X2) covers *exactly*, by
- *    dynamic programming, to maximise the probability that the whole ticket is correct;
- *  - reports the distribution of correct picks (Poisson-binomial), because most jackpots
- *    also pay for N−1, N−2… correct.
+ * Every leg gets exactly one selection: 1 (home win), X (draw) or 2 (away win). For
+ * independent legs, picking each leg's most likely outcome maximises both the chance of
+ * each leg landing and the chance of the whole ticket landing, so the pick is always the
+ * highest-probability outcome — no double-chance or full covers.
  *
- * For independent legs the most likely outcome of each leg is also the most likely full
- * line, so a single-line ticket still picks favourites — the intelligence is in knowing
- * which legs deserve cover, and how much a cover buys.
+ * Probabilities come from team data wherever it can be found (see jackpot-service.ts);
+ * this module classifies each leg, explains why its pick beats the other two outcomes,
+ * and reports the distribution of correct picks (Poisson-binomial), because most
+ * jackpots also pay for N−1, N−2… correct.
  */
+import type { Evidence } from "./jackpot-model";
 
 export type Outcome = "1" | "X" | "2";
-export type JackpotBadge = "ANCHOR" | "DRAW WATCH" | "UPSET ALERT" | "DOUBLE CHANCE COVER" | "FULL COVER";
-export type ProbabilitySource = "model" | "blend" | "odds" | "prior";
+export type JackpotBadge = "ANCHOR" | "DRAW WATCH" | "UPSET ALERT" | "LOW DATA";
+/**
+ * model: both teams' data found · partial: one team's data found · blend: model + odds ·
+ * odds: bookmaker odds only · none: nothing found (home-advantage baseline).
+ */
+export type ProbabilitySource = "model" | "partial" | "blend" | "odds" | "none";
 
 export interface Probs {
   home: number;
@@ -29,42 +32,46 @@ export interface JackpotLegInput {
   away: string;
   probs: Probs; // 0–1, sums to 1
   source: ProbabilitySource;
-  confidence: number; // 0–100
+  confidence: number; // 1–100
   league?: string;
   kickoff?: string;
   /** De-margined bookmaker probabilities when the user supplied odds. */
   marketProbs?: Probs;
+  /** Model evidence used to explain the pick. */
+  evidence?: Evidence[];
+  /** Where the numbers came from, e.g. "football-data.org (Eredivisie)". */
+  dataSources?: string[];
+  /** Why data is missing, when it is. */
+  dataGaps?: string[];
 }
 
 export interface JackpotLeg extends JackpotLegInput {
   index: number;
-  favourite: Outcome;
-  favouriteProbability: number; // 0–1
+  /** The single final selection. */
+  pick: Outcome;
+  /** Winning team name, or "Draw". */
+  pickLabel: string;
+  pickProbability: number; // 0–1
   /** Normalised entropy of the 1X2 split: 0 = certain, 1 = a coin with three faces. */
   uncertainty: number;
-  selection: Outcome[];
-  selectionLabel: string;
-  selectionProbability: number; // 0–1
   badges: JackpotBadge[];
+  /** 1–2 short reasons this outcome was chosen over the other two. */
   reasons: string[];
 }
 
 export interface JackpotSummary {
   legs: number;
-  combinations: number;
-  doublesUsed: number;
-  triplesUsed: number;
-  /** P(every favourite is right) — a single-line ticket. */
-  singleLineProbability: number;
-  /** P(every selection is right) with the chosen covers. */
+  /** P(every pick is right). */
   ticketProbability: number;
   expectedCorrect: number;
-  /** P(at least k correct) for k = N, N−1, N−2, N−3 (with covers). */
+  /** P(at least k correct) for k = N, N−1, N−2, N−3. */
   atLeast: Array<{ correct: number; probability: number }>;
+  picks: { home: number; draw: number; away: number };
   anchors: number;
   drawWatch: number;
   upsetAlerts: number;
-  recommendedDoubles: number;
+  lowData: number;
+  averageConfidence: number;
 }
 
 export interface JackpotAnalysis {
@@ -81,12 +88,13 @@ export interface AnalyzeResponse {
 
 const OUTCOMES: Outcome[] = ["1", "X", "2"];
 const probOf = (p: Probs, o: Outcome) => (o === "1" ? p.home : o === "X" ? p.draw : p.away);
+const SIDE_OF: Record<Outcome, "home" | "draw" | "away"> = { "1": "home", X: "draw", "2": "away" };
 
 /** Clamps, fills and renormalises a 1X2 split so it is a valid distribution. */
 export function normalizeProbs(p: Probs): Probs {
   const vals = [p.home, p.draw, p.away].map((v) => (Number.isFinite(v) && v > 0 ? v : 0));
   const sum = vals[0] + vals[1] + vals[2];
-  if (sum <= 0) return { home: 0.45, draw: 0.27, away: 0.28 };
+  if (sum <= 0) return { home: 1 / 3, draw: 1 / 3, away: 1 / 3 };
   return { home: vals[0] / sum, draw: vals[1] / sum, away: vals[2] / sum };
 }
 
@@ -101,117 +109,83 @@ export function uncertainty(p: Probs): number {
   return h / Math.log(3);
 }
 
-function ranked(p: Probs): Outcome[] {
+/** Outcomes from most to least likely (ties: 1 before X before 2). */
+export function rankOutcomes(p: Probs): Outcome[] {
   return [...OUTCOMES].sort((a, b) => probOf(p, b) - probOf(p, a) || OUTCOMES.indexOf(a) - OUTCOMES.indexOf(b));
 }
 
-export function selectionLabel(sel: Outcome[]): string {
-  return [...sel].sort((a, b) => OUTCOMES.indexOf(a) - OUTCOMES.indexOf(b)).join("");
+/** The single final selection: always the most likely outcome. */
+export function pickOutcome(p: Probs): Outcome {
+  return rankOutcomes(p)[0];
 }
+
+export function outcomeLabel(o: Outcome, home: string, away: string): string {
+  return o === "1" ? home : o === "2" ? away : "Draw";
+}
+
+const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 /* ---------------- Classification ---------------- */
 
-export function classifyLeg(leg: JackpotLegInput): { badges: JackpotBadge[]; reasons: string[] } {
+export function classifyLeg(leg: JackpotLegInput): JackpotBadge[] {
+  // With no data at all, draw / upset flags would be read off a baseline, not evidence.
+  if (leg.source === "none") return ["LOW DATA"];
   const p = leg.probs;
-  const [fav, second] = ranked(p);
+  const [fav] = rankOutcomes(p);
   const pf = probOf(p, fav);
   const badges: JackpotBadge[] = [];
-  const reasons: string[] = [];
-  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  const lowData = leg.source === "partial" || leg.confidence < 35;
 
-  if (pf >= 0.6 && (leg.confidence >= 50 || leg.source === "odds" || leg.source === "blend")) {
-    badges.push("ANCHOR");
-    reasons.push(`Clear favourite at ${pct(pf)} — bankable single pick`);
-  }
-
+  if (pf >= 0.6 && !lowData) badges.push("ANCHOR");
   const closeSides = Math.abs(p.home - p.away) <= 0.1;
-  if (p.draw >= 0.29 || (closeSides && p.draw >= 0.25)) {
-    badges.push("DRAW WATCH");
-    reasons.push(closeSides ? `Evenly matched (${pct(p.home)} vs ${pct(p.away)}) with a ${pct(p.draw)} draw` : `High draw probability (${pct(p.draw)})`);
-  }
-
+  if (fav !== "X" && (p.draw >= 0.29 || (closeSides && p.draw >= 0.25))) badges.push("DRAW WATCH");
   const underdog = fav === "1" ? p.away : fav === "2" ? p.home : Math.min(p.home, p.away);
-  const marketDisagrees =
-    leg.marketProbs && ranked(leg.marketProbs)[0] !== fav && leg.source !== "odds";
-  if ((fav !== "X" && pf < 0.55 && underdog >= 0.27) || marketDisagrees) {
-    badges.push("UPSET ALERT");
-    reasons.push(
-      marketDisagrees
-        ? "Model and bookmaker disagree on the favourite"
-        : `Favourite only ${pct(pf)}; the underdog wins ${pct(underdog)} of the time`
-    );
-  }
-
-  if (leg.marketProbs && leg.source === "blend") {
-    const edge = probOf(leg.marketProbs, fav) - probOf(leg.probs, fav);
-    if (Math.abs(edge) >= 0.05) reasons.push(`Market prices the ${fav} ${edge > 0 ? "higher" : "lower"} than the model by ${Math.round(Math.abs(edge) * 100)} pts`);
-  }
-  if (leg.source === "prior") reasons.push("No data for these teams — league-average priors, treat with caution");
-  if (badges.length === 0) reasons.push(`Lean ${fav} (${pct(pf)}); next best ${second} (${pct(probOf(p, second))})`);
-  return { badges, reasons };
+  const marketDisagrees = Boolean(leg.marketProbs && leg.source !== "odds" && rankOutcomes(leg.marketProbs)[0] !== fav);
+  if ((fav !== "X" && pf < 0.5 && underdog >= 0.27) || marketDisagrees) badges.push("UPSET ALERT");
+  if (lowData) badges.push("LOW DATA");
+  return badges;
 }
-
-/* ---------------- Cover allocation ---------------- */
-
-type Cover = 1 | 2 | 3;
 
 /**
- * Exact allocation: choose which legs get a double (top-2 outcomes) or a full cover so
- * that the product of covered probabilities is maximal, using at most `maxDoubles`
- * doubles and `maxTriples` triples. O(N · D · T).
+ * One or two short reasons why the pick beats the other two outcomes: the strongest
+ * piece of evidence pointing at it, then the probability margin (or the market view).
  */
-export function allocateCovers(probs: Probs[], maxDoubles: number, maxTriples: number): Cover[] {
-  const n = probs.length;
-  const D = Math.max(0, Math.min(maxDoubles, n));
-  const T = Math.max(0, Math.min(maxTriples, n));
-  const logs = probs.map((p) => {
-    const [a, b] = ranked(p);
-    const p1 = probOf(p, a);
-    const p2 = p1 + probOf(p, b);
-    return [Math.log(Math.max(p1, 1e-12)), Math.log(Math.max(p2, 1e-12)), 0];
-  });
-  const NEG = -Infinity;
-  // best[i][d][t] = max log-probability using legs i.. with d doubles and t triples left.
-  const best: number[][][] = Array.from({ length: n + 1 }, () => Array.from({ length: D + 1 }, () => new Array(T + 1).fill(NEG)));
-  const choice: Cover[][][] = Array.from({ length: n + 1 }, () => Array.from({ length: D + 1 }, () => new Array<Cover>(T + 1).fill(1)));
-  for (let d = 0; d <= D; d++) for (let t = 0; t <= T; t++) best[n][d][t] = 0;
-  for (let i = n - 1; i >= 0; i--) {
-    for (let d = 0; d <= D; d++) {
-      for (let t = 0; t <= T; t++) {
-        let v = logs[i][0] + best[i + 1][d][t];
-        let c: Cover = 1;
-        if (d > 0) {
-          const v2 = logs[i][1] + best[i + 1][d - 1][t];
-          if (v2 > v + 1e-12) {
-            v = v2;
-            c = 2;
-          }
-        }
-        if (t > 0) {
-          const v3 = logs[i][2] + best[i + 1][d][t - 1];
-          if (v3 > v + 1e-12) {
-            v = v3;
-            c = 3;
-          }
-        }
-        best[i][d][t] = v;
-        choice[i][d][t] = c;
-      }
-    }
+export function pickReasons(leg: JackpotLegInput, pick: Outcome): string[] {
+  const p = leg.probs;
+  const [, second, third] = rankOutcomes(p);
+  const label = (o: Outcome) => (o === "X" ? "draw" : outcomeLabel(o, leg.home, leg.away));
+  const margin = Math.round((probOf(p, pick) - probOf(p, second)) * 100);
+  const reasons: string[] = [];
+
+  if (leg.source === "none") {
+    reasons.push("No team data or odds found — only home advantage separates the outcomes; treat as a guess");
+    if (leg.dataGaps?.length) reasons.push(leg.dataGaps[0]);
+    return reasons.slice(0, 2);
   }
-  const out: Cover[] = [];
-  let d = D;
-  let t = T;
-  for (let i = 0; i < n; i++) {
-    const c = choice[i][d][t];
-    out.push(c);
-    if (c === 2) d--;
-    if (c === 3) t--;
+
+  const side = SIDE_OF[pick];
+  const support = (leg.evidence ?? [])
+    .filter((e) => e.favours === side && e.weight > 0)
+    .sort((a, b) => b.weight - a.weight)[0];
+  if (support) reasons.push(support.text);
+  else if (pick === "X") reasons.push(`Evenly matched: ${leg.home} and ${leg.away} cancel out on the numbers, so the draw is the single most likely result`);
+
+  if (leg.marketProbs && leg.source === "blend") {
+    const agrees = rankOutcomes(leg.marketProbs)[0] === pick;
+    reasons.push(
+      agrees
+        ? `${pct(probOf(p, pick))} for ${label(pick)} — the bookmaker's odds agree, ${margin} pts ahead of ${label(second)} (${pct(probOf(p, second))})`
+        : `${pct(probOf(p, pick))} for ${label(pick)} after blending model and odds; the market leans ${label(rankOutcomes(leg.marketProbs)[0])}`
+    );
+  } else {
+    reasons.push(
+      `${pct(probOf(p, pick))} for ${label(pick)} vs ${pct(probOf(p, second))} ${label(second)} and ${pct(probOf(p, third))} ${label(third)} — ${margin} pt${margin === 1 ? "" : "s"} clear`
+    );
   }
-  return out;
+  return reasons.slice(0, 2);
 }
 
-/** P(at least k of the legs are correct), for independent legs with success probabilities q. */
+/** P(exactly k of the legs are correct), for independent legs with success probabilities q. */
 export function correctCountDistribution(q: number[]): number[] {
   let dist = [1];
   for (const p of q) {
@@ -231,63 +205,44 @@ export function atLeast(dist: number[], k: number): number {
 
 /* ---------------- Analysis ---------------- */
 
-export interface AnalyzeOptions {
-  maxDoubles: number;
-  maxTriples: number;
-}
-
-export function analyzeJackpot(inputs: JackpotLegInput[], opts: AnalyzeOptions): JackpotAnalysis {
-  const legsIn = inputs.map((l) => ({ ...l, probs: normalizeProbs(l.probs) }));
-  const covers = allocateCovers(legsIn.map((l) => l.probs), opts.maxDoubles, opts.maxTriples);
-
-  const legs: JackpotLeg[] = legsIn.map((l, index) => {
-    const order = ranked(l.probs);
-    const cover = covers[index];
-    const selection = order.slice(0, cover);
-    const { badges, reasons } = classifyLeg(l);
-    if (cover === 2) {
-      badges.push("DOUBLE CHANCE COVER");
-      reasons.push(`Cover ${selectionLabel(selection)} lifts this leg from ${Math.round(probOf(l.probs, order[0]) * 100)}% to ${Math.round(selection.reduce((a, o) => a + probOf(l.probs, o), 0) * 100)}%`);
-    } else if (cover === 3) {
-      badges.push("FULL COVER");
-      reasons.push("Too open to call — all three outcomes covered");
-    }
+export function analyzeJackpot(inputs: JackpotLegInput[]): JackpotAnalysis {
+  const legs: JackpotLeg[] = inputs.map((input, index) => {
+    const l = { ...input, probs: normalizeProbs(input.probs), confidence: Math.round(Math.min(100, Math.max(1, input.confidence))) };
+    const pick = pickOutcome(l.probs);
     return {
       ...l,
       index,
-      favourite: order[0],
-      favouriteProbability: probOf(l.probs, order[0]),
+      pick,
+      pickLabel: outcomeLabel(pick, l.home, l.away),
+      pickProbability: probOf(l.probs, pick),
       uncertainty: uncertainty(l.probs),
-      selection,
-      selectionLabel: selectionLabel(selection),
-      selectionProbability: selection.reduce((a, o) => a + probOf(l.probs, o), 0),
-      badges: badges.filter((b) => !(b === "ANCHOR" && cover > 1)),
-      reasons,
+      badges: classifyLeg(l),
+      reasons: pickReasons(l, pick),
     };
   });
 
   const n = legs.length;
-  const q = legs.map((l) => l.selectionProbability);
+  const q = legs.map((l) => l.pickProbability);
   const dist = correctCountDistribution(q);
-  const doublesUsed = covers.filter((c) => c === 2).length;
-  const triplesUsed = covers.filter((c) => c === 3).length;
-  const risky = legs.filter((l) => l.badges.includes("DRAW WATCH") || l.badges.includes("UPSET ALERT")).length;
+  const count = (b: JackpotBadge) => legs.filter((l) => l.badges.includes(b)).length;
 
   return {
     legs,
     summary: {
       legs: n,
-      combinations: 2 ** doublesUsed * 3 ** triplesUsed,
-      doublesUsed,
-      triplesUsed,
-      singleLineProbability: legs.reduce((a, l) => a * l.favouriteProbability, 1),
       ticketProbability: q.reduce((a, p) => a * p, 1),
       expectedCorrect: q.reduce((a, p) => a + p, 0),
       atLeast: [0, 1, 2, 3].filter((k) => n - k > 0).map((k) => ({ correct: n - k, probability: atLeast(dist, n - k) })),
-      anchors: legs.filter((l) => l.badges.includes("ANCHOR")).length,
-      drawWatch: legs.filter((l) => l.badges.includes("DRAW WATCH")).length,
-      upsetAlerts: legs.filter((l) => l.badges.includes("UPSET ALERT")).length,
-      recommendedDoubles: Math.min(risky, 5),
+      picks: {
+        home: legs.filter((l) => l.pick === "1").length,
+        draw: legs.filter((l) => l.pick === "X").length,
+        away: legs.filter((l) => l.pick === "2").length,
+      },
+      anchors: count("ANCHOR"),
+      drawWatch: count("DRAW WATCH"),
+      upsetAlerts: count("UPSET ALERT"),
+      lowData: count("LOW DATA"),
+      averageConfidence: n ? Math.round(legs.reduce((a, l) => a + l.confidence, 0) / n) : 0,
     },
   };
 }
@@ -341,16 +296,20 @@ export function parseJackpotText(text: string): { fixtures: ParsedFixture[]; err
 
 export function formatJackpotTicket(operator: string, analysis: JackpotAnalysis, siteName = "PitchEdge AI"): string {
   const s = analysis.summary;
-  const pct = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 3 : 1)}%`;
-  const lines = [`${siteName} — ${operator || "Jackpot"} analysis (${s.legs} legs, ${s.combinations} combination${s.combinations === 1 ? "" : "s"})`, ""];
+  const pctTxt = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 3 : 1)}%`;
+  const lines = [`${siteName} — ${operator || "Jackpot"} picks (${s.legs} legs, single line)`, ""];
   for (const l of analysis.legs) {
     const p = l.probs;
     const tag = l.badges.length ? ` [${l.badges.join(", ")}]` : "";
-    lines.push(`${String(l.index + 1).padStart(2, " ")}. ${l.home} vs ${l.away} → ${l.selectionLabel}  (1 ${Math.round(p.home * 100)}% · X ${Math.round(p.draw * 100)}% · 2 ${Math.round(p.away * 100)}%)${tag}`);
+    lines.push(
+      `${String(l.index + 1).padStart(2, " ")}. ${l.home} vs ${l.away} → ${l.pick} (${l.pickLabel})  ` +
+        `1 ${Math.round(p.home * 100)}% | X ${Math.round(p.draw * 100)}% | 2 ${Math.round(p.away * 100)}% · confidence ${l.confidence}${tag}`
+    );
+    for (const r of l.reasons) lines.push(`      - ${r}`);
   }
   lines.push("");
-  lines.push(`Ticket probability: ${pct(s.ticketProbability)} · single line: ${pct(s.singleLineProbability)} · expected correct: ${s.expectedCorrect.toFixed(1)}/${s.legs}`);
-  lines.push(s.atLeast.map((a) => `≥${a.correct}: ${pct(a.probability)}`).join(" · "));
+  lines.push(`All ${s.legs} correct: ${pctTxt(s.ticketProbability)} · expected correct: ${s.expectedCorrect.toFixed(1)}/${s.legs}`);
+  lines.push(s.atLeast.map((a) => `≥${a.correct}: ${pctTxt(a.probability)}`).join(" · "));
   lines.push("Statistical model output for information/entertainment only — not betting advice. 18+. Gamble responsibly.");
   return lines.join("\n");
 }
@@ -360,8 +319,6 @@ export function formatJackpotTicket(operator: string, analysis: JackpotAnalysis,
 export interface AnalyzeRequest {
   operator: string;
   fixtures: ParsedFixture[];
-  maxDoubles: number;
-  maxTriples: number;
   demo: boolean;
 }
 
@@ -404,12 +361,11 @@ export function parseAnalyzeRequest(body: unknown): { ok: true; value: AnalyzeRe
     fixtures.push({ home, away, ...(odds ? { odds } : {}) });
   }
 
-  const intIn = (v: unknown, def: number, max: number) =>
-    v === undefined ? def : typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max ? v : null;
-  const maxDoubles = intIn(body.doubles, 3, 10);
-  const maxTriples = intIn(body.triples, 0, 5);
-  if (maxDoubles === null || maxTriples === null) return { ok: false, error: "Covers: 0–10 doubles and 0–5 triples." };
+  // `doubles` / `triples` came from the old cover optimiser. They are still accepted from
+  // cached clients (validated) but ignored: every leg now gets exactly one pick.
+  const legacy = (v: unknown, max: number) => v === undefined || (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max);
+  if (!legacy(body.doubles, 10) || !legacy(body.triples, 5)) return { ok: false, error: "Invalid request body." };
   if (body.demo !== undefined && typeof body.demo !== "boolean") return { ok: false, error: "Invalid request body." };
 
-  return { ok: true, value: { operator, fixtures, maxDoubles, maxTriples, demo: body.demo === true } };
+  return { ok: true, value: { operator, fixtures, demo: body.demo === true } };
 }

@@ -1,21 +1,33 @@
 import "server-only";
 import { getDemoStandings } from "./demo-data";
-import { fetchStandings, getFootballDataKey } from "./football-data";
+import { getFootballDataKey } from "./football-data";
 import {
   analyzeJackpot,
   impliedFromOdds,
+  rankOutcomes,
   type AnalyzeRequest,
   type AnalyzeResponse,
   type JackpotLegInput,
+  type ProbabilitySource,
   type Probs,
 } from "./jackpot";
-import { LEAGUES } from "./leagues";
+import { edgeScore, fixtureModel, partialModel, type FixtureModel } from "./jackpot-model";
+import { LEAGUES, TABLE_COMPETITIONS } from "./leagues";
 import { getMatches } from "./matches-service";
 import { teamNamesMatch } from "./player-props";
-import { predictMatch, strengthFromStanding } from "./prediction";
+import { HOME_ADVANTAGE, probabilitiesFromDelta } from "./prediction";
 import { getSharedCache } from "./shared-cache";
 import { utcDateKey } from "./slips";
-import type { DataSource, FootballMatch, StandingRow, TeamStrength } from "../types/football";
+import { getCompetitionTables } from "./standings-service";
+import {
+  createTeamResolver,
+  getJackpotApiClient,
+  seasonsFor,
+  type LoadedTable,
+  type LookupResult,
+  type TeamResolver,
+} from "./team-data-service";
+import type { DataSource, FootballMatch } from "../types/football";
 
 /* ---------------- Slate ---------------- */
 
@@ -81,6 +93,14 @@ export async function getSlate(size: number, options: { forceDemo?: boolean } = 
 
 /* ---------------- Analysis ---------------- */
 
+export interface AnalyzeDeps {
+  getMatches?: typeof getMatches;
+  /** League tables to search before API-Football (default: live football-data.org or demo). */
+  loadTables?: (live: boolean) => Promise<LoadedTable[]>;
+  /** Override the resolver (tests). */
+  resolver?: TeamResolver;
+  now?: () => Date;
+}
 
 const pct = (p: { homeProbability: number; drawProbability: number; awayProbability: number }): Probs => ({
   home: p.homeProbability / 100,
@@ -88,10 +108,9 @@ const pct = (p: { homeProbability: number; drawProbability: number; awayProbabil
   away: p.awayProbability / 100,
 });
 
-/** Confidence for odds-only legs: same shape as the model's decisiveness score. */
+/** Confidence for odds-only legs: decisiveness of the market's split, capped lower than full-data legs. */
 function oddsConfidence(p: Probs): number {
-  const s = [p.home, p.draw, p.away].map((v) => v * 100).sort((a, b) => b - a);
-  return Math.round(Math.min(90, Math.max(10, 35 + s[0] * 0.45 + (s[0] - s[1]) * 0.35)));
+  return Math.round(Math.min(70, Math.max(5, edgeScore(p) * 0.85)));
 }
 
 function findMatch(matches: FootballMatch[], home: string, away: string): FootballMatch | undefined {
@@ -105,79 +124,126 @@ function findMatch(matches: FootballMatch[], home: string, away: string): Footba
   );
 }
 
-async function loadTables(live: boolean): Promise<Array<{ league: string; rows: StandingRow[] }>> {
-  return Promise.all(
-    LEAGUES.map(async (l) => ({
-      league: l.name,
-      rows: live ? await fetchStandings(l.code).then((r) => r.table).catch(() => []) : getDemoStandings(l.code),
-    }))
-  );
-}
-
-function findTeam(tables: Array<{ league: string; rows: StandingRow[] }>, name: string): { league: string; strength: TeamStrength } | null {
-  for (const t of tables) {
-    const row = t.rows.find((r) => teamNamesMatch(r.team.name, name) || teamNamesMatch(r.team.shortName, name));
-    if (row) return { league: t.league, strength: strengthFromStanding(row) };
+/** Every football-data.org table (shared-cached), or the demo tables in demo mode. */
+async function defaultTables(live: boolean): Promise<LoadedTable[]> {
+  if (!live) {
+    return LEAGUES.map((l) => ({
+      code: l.code,
+      name: l.name,
+      country: l.country,
+      tables: { competition: l.name, table: getDemoStandings(l.code), home: [], away: [] },
+    }));
   }
-  return null;
+  const loaded = await Promise.all(
+    TABLE_COMPETITIONS.map(async (l) => {
+      const tables = await getCompetitionTables(l.code);
+      return tables ? { code: l.code, name: l.name, country: l.country, tables } : null;
+    })
+  );
+  return loaded.filter((t): t is LoadedTable => t !== null);
 }
 
-export async function analyzeRequest(req: AnalyzeRequest): Promise<AnalyzeResponse> {
-  const matches = await getMatches({ forceDemo: req.demo });
+/** Baseline with no data at all: home advantage is the only signal. */
+const NO_DATA_PROBS = probabilitiesFromDelta(HOME_ADVANTAGE);
+
+export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}): Promise<AnalyzeResponse> {
+  const now = (deps.now ?? (() => new Date()))();
+  const matches = await (deps.getMatches ?? getMatches)({ forceDemo: req.demo });
   const live = matches.source === "live" && Boolean(getFootballDataKey());
-  let tables: Array<{ league: string; rows: StandingRow[] }> | null = null;
-  let priors = 0;
+  const tables = await (deps.loadTables ?? defaultTables)(live);
+  const resolver =
+    deps.resolver ??
+    createTeamResolver({
+      tables,
+      api: live ? getJackpotApiClient() : null,
+      offlineReason: live ? undefined : "not in the demo tables (demo mode makes no live lookups)",
+      cache: getSharedCache(),
+      ...seasonsFor(now),
+    });
 
-  const legs: JackpotLegInput[] = [];
+  // Pass 1: resolve every team (football-data.org tables, then API-Football).
+  const resolved: Array<{ home: LookupResult; away: LookupResult; match?: FootballMatch }> = [];
   for (const f of req.fixtures) {
-    const market = f.odds ? impliedFromOdds(f.odds) ?? undefined : undefined;
-    let model: { probs: Probs; confidence: number; league?: string; kickoff?: string } | null = null;
+    const home = await resolver.resolve(f.home);
+    const away = await resolver.resolve(f.away, home.team?.profile.country ?? null);
+    resolved.push({ home, away, match: findMatch(matches.matches, f.home, f.away) });
+  }
 
-    const m = findMatch(matches.matches, f.home, f.away);
-    if (m) {
-      model = { probs: pct(m), confidence: m.confidence, league: m.league, kickoff: m.kickoff };
-    } else {
-      tables ??= await loadTables(live);
-      const h = findTeam(tables, f.home);
-      const a = findTeam(tables, f.away);
-      if (h && a) {
-        const p = predictMatch(f.home, f.away, h.strength, a.strength);
-        // Cross-league pairings are less reliable: ratings come from different tables.
-        const confidence = h.league === a.league ? p.confidence : Math.round(p.confidence * 0.7);
-        model = { probs: pct(p), confidence, league: h.league === a.league ? h.league : undefined };
-      }
+  // Pass 2: head-to-head where both sides have API-Football ids, while budget remains.
+  const h2h = await Promise.all(
+    resolved.map(async ({ home, away }) => {
+      const h = home.team?.apiFootballId;
+      const a = away.team?.apiFootballId;
+      return h && a ? resolver.headToHead(h, a) : null;
+    })
+  );
+
+  const gaps: string[] = [];
+  const legs: JackpotLegInput[] = req.fixtures.map((f, i) => {
+    const { home, away, match } = resolved[i];
+    const market = f.odds ? impliedFromOdds(f.odds) ?? undefined : undefined;
+    const dataGaps = [home, away].flatMap((r) => (r.team ? [] : [r.gap]));
+    gaps.push(...dataGaps);
+    const dataSources = [...new Set([home, away].flatMap((r) => (r.team ? [r.team.source] : [])))];
+    const meetings = h2h[i];
+    if (meetings) dataSources.push(`head-to-head: last ${meetings.played} meetings (API-Football)`);
+    if (market) dataSources.push("your bookmaker odds");
+
+    let model: FixtureModel | null = null;
+    if (home.team && away.team) model = fixtureModel(home.team.profile, away.team.profile, meetings ?? undefined);
+    else if (home.team) model = partialModel(home.team.profile, "home", f.away);
+    else if (away.team) model = partialModel(away.team.profile, "away", f.home);
+    else if (match && match.dataQuality === "full") {
+      // Matched a live fixture whose tables the model already had.
+      model = { probs: pct(match), confidence: match.confidence, evidence: [], dataQuality: "full" };
     }
+
+    const league = match?.league ?? (home.team && away.team && home.team.profile.league === away.team.profile.league ? home.team.profile.league : home.team?.profile.league ?? away.team?.profile.league);
+    const base = { home: f.home, away: f.away, league, kickoff: match?.kickoff, dataSources, dataGaps };
 
     if (model && market) {
-      const blended = {
-        home: (model.probs.home + market.home) / 2,
-        draw: (model.probs.draw + market.draw) / 2,
-        away: (model.probs.away + market.away) / 2,
+      return {
+        ...base,
+        probs: {
+          home: (model.probs.home + market.home) / 2,
+          draw: (model.probs.draw + market.draw) / 2,
+          away: (model.probs.away + market.away) / 2,
+        },
+        source: "blend",
+        // Agreement between the model and the market raises confidence a little.
+        confidence: Math.min(100, model.confidence + (rankOutcomes(model.probs)[0] === rankOutcomes(market)[0] ? 5 : -5)),
+        marketProbs: market,
+        evidence: model.evidence,
       };
-      legs.push({ home: f.home, away: f.away, probs: blended, source: "blend", confidence: model.confidence, league: model.league, kickoff: model.kickoff, marketProbs: market });
-    } else if (model) {
-      legs.push({ home: f.home, away: f.away, probs: model.probs, source: "model", confidence: model.confidence, league: model.league, kickoff: model.kickoff });
-    } else if (market) {
-      legs.push({ home: f.home, away: f.away, probs: market, source: "odds", confidence: oddsConfidence(market), marketProbs: market });
-    } else {
-      priors++;
-      const p = predictMatch(f.home, f.away);
-      legs.push({ home: f.home, away: f.away, probs: pct(p), source: "prior", confidence: p.confidence });
     }
-  }
+    if (model) {
+      return { ...base, probs: model.probs, source: model.dataQuality === "full" ? "model" : "partial", confidence: model.confidence, evidence: model.evidence };
+    }
+    if (market) return { ...base, probs: market, source: "odds", confidence: oddsConfidence(market), marketProbs: market };
+    return { ...base, probs: NO_DATA_PROBS, source: "none", confidence: 5 };
+  });
 
   const notes: string[] = [];
-  if (priors > 0) {
-    notes.push(
-      `${priors} fixture${priors === 1 ? "" : "s"} could not be matched to a supported league and ${priors === 1 ? "has" : "have"} no odds — league-average priors used. Add 1X2 odds after the team names (e.g. "Home vs Away 2.10 3.30 3.40") for a better read.`
-    );
+  const count = (s: ProbabilitySource) => legs.filter((l) => l.source === s).length;
+  const full = count("model") + count("blend");
+  notes.push(
+    `${full}/${legs.length} legs priced from both teams' real data` +
+      (count("partial") ? `, ${count("partial")} from one team's data` : "") +
+      (count("odds") ? `, ${count("odds")} from your odds only` : "") +
+      (count("none") ? `, ${count("none")} with no data found` : "") +
+      "."
+  );
+  const uniqueGaps = [...new Set(gaps)];
+  if (uniqueGaps.length) notes.push(`Missing data: ${uniqueGaps.slice(0, 4).join("; ")}${uniqueGaps.length > 4 ? ` (+${uniqueGaps.length - 4} more)` : ""}.`);
+  if (count("none") + count("partial") > 0) {
+    notes.push('Adding 1X2 odds after the team names (e.g. "Home vs Away 2.10 3.30 3.40") sharpens legs with missing data.');
   }
-  if (matches.source !== "live") notes.push("Fixture data is in demo mode, so model probabilities come from the demo dataset.");
+  if (matches.source !== "live") notes.push("Demo mode: teams are matched against the demo tables only; no live lookups are made.");
 
   return {
     operator: req.operator,
     source: matches.source,
-    analysis: analyzeJackpot(legs, { maxDoubles: req.maxDoubles, maxTriples: req.maxTriples }),
+    analysis: analyzeJackpot(legs),
     notes,
   };
 }
