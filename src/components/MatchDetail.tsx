@@ -208,12 +208,53 @@ export default function MatchDetail({ match, onClose }: { match: FootballMatch; 
                 <span className="font-semibold tabular-nums text-white">{match.fairOdds.toFixed(2)}</span>
               </div>
             </div>
+            {match.scoreline && (
+              <div className="space-y-1.5 text-xs">
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-lg bg-slate-900/60 px-3 py-2">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">Exp. goals (H–A)</div>
+                    <div className="font-semibold tabular-nums text-white">
+                      {match.scoreline.homeGoals.toFixed(2)} – {match.scoreline.awayGoals.toFixed(2)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/60 px-3 py-2">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">Over 2.5</div>
+                    <div className="font-semibold tabular-nums text-white">{match.scoreline.over25}%</div>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/60 px-3 py-2">
+                    <div className="text-[10px] uppercase tracking-wider text-slate-500">Both score</div>
+                    <div className="font-semibold tabular-nums text-white">{match.scoreline.btts}%</div>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-400">
+                  Likeliest scores:{" "}
+                  {match.scoreline.topScores.map((t) => (
+                    <span key={t.score} className="mr-2 tabular-nums">
+                      <strong className="text-slate-200">{t.score}</strong> {t.probability}%
+                    </span>
+                  ))}
+                </p>
+                <p className="text-[10px] text-slate-500">
+                  Dixon-Coles scoreline model fitted on this season&apos;s results{match.scoreline.calibrated ? ", calibrated on its own backtest" : ""}. Goals-based, not shot-level xG.
+                </p>
+              </div>
+            )}
             {match.dataQuality === "partial" && (
               <p className="text-[11px] text-amber-300/90">
                 Partial data: one or both teams have no current league table, so this estimate leans on league averages.
               </p>
             )}
           </Section>
+
+          {match.reasons && match.reasons.length > 0 && (
+            <Section title="Why this pick">
+              <ul className="space-y-1 text-xs leading-relaxed text-slate-300">
+                {match.reasons.map((r) => (
+                  <li key={r}>• {r}</li>
+                ))}
+              </ul>
+            </Section>
+          )}
 
           <Section title="Key factors">
             <ul className="space-y-1.5">

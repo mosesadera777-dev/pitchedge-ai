@@ -26,7 +26,22 @@ export default function MethodologyPage() {
 
       <LegalSection title={`Match model (v${MODEL_VERSION})`}>
         <p>
-          Each team gets a rating from its points per game, goal difference per game and recent form relative to its
+          <strong>Scoreline model.</strong> When a league&apos;s season results are loaded, predictions come from a
+          Dixon-Coles model. Each team has an attack and a defence strength (1.00 = league average), and each league
+          has a home advantage. These are fitted to this season&apos;s results, with recent matches weighted more (a
+          120-day half-life) and small samples pulled toward average. They give each side&apos;s expected goals and a
+          probability for every scoreline from 0-0 to 10-10, corrected for the extra 0-0 and 1-1 draws a plain Poisson
+          model misses. Win/draw/loss, over/under 2.5 and both-teams-to-score all come from that one distribution.
+        </p>
+        <p>
+          <strong>Validation.</strong> The model is backtested walk-forward: each week of the season is predicted only
+          from results before it, and scored by log-loss and Brier score (which reward honest probabilities, not just
+          picking winners) against the previous model and naive base rates. Results are on the Analytics page. An
+          isotonic calibration is applied only if it improves log-loss on held-out recent matches.
+        </p>
+        <p>
+          <strong>Fallback ratings model.</strong> Leagues whose results aren&apos;t loaded yet, demo data and teams with
+          very few games use the earlier ratings model. Each team gets a rating from its points per game, goal difference per game and recent form relative to its
           season average. The home-minus-away rating difference, plus a home-advantage term, is converted into win,
           draw and loss probabilities with logistic curves, then shrunk 15% toward long-run league averages
           (45% home / 27% draw / 28% away) to avoid overconfidence. Probabilities are rounded so they always sum to 100%.
@@ -84,7 +99,7 @@ export default function MethodologyPage() {
 
       <LegalSection title="Known limitations">
         <ul>
-          <li>The model uses league-level statistics and, for jackpots, bookmaker prices — no expected-goals (xG) shot data, lineups or injuries.</li>
+          <li>The model uses goals and results (and, for jackpots, bookmaker prices) — no shot-level expected-goals (xG) data, lineups, injuries or rest days yet.</li>
           <li>Cup and European fixtures are not modelled; early-season ratings rest on few games.</li>
           <li>Outputs are estimates for information and education. They are not betting or financial advice.</li>
         </ul>

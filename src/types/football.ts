@@ -79,6 +79,18 @@ export interface KeyFactor {
   favours: "home" | "away" | "neutral";
 }
 
+export interface ScorelineSummary {
+  /** Expected goals per side. */
+  homeGoals: number;
+  awayGoals: number;
+  /** Percentages (whole numbers). */
+  over25: number;
+  btts: number;
+  topScores: Array<{ score: string; probability: number }>;
+  /** True when isotonic calibration from the backtest was applied to the 1X2. */
+  calibrated: boolean;
+}
+
 export interface FootballMatch {
   id: string;
   homeTeam: string;
@@ -107,6 +119,12 @@ export interface FootballMatch {
   fairOdds: number; // decimal odds implied by pickProbability (no bookmaker margin)
 
   keyFactors: KeyFactor[];
+  /** Which model produced the 1X2: Dixon-Coles scorelines, or the table rating curve. */
+  model?: "dixon-coles" | "ratings";
+  /** Scoreline-model outputs (Dixon-Coles only). */
+  scoreline?: ScorelineSummary;
+  /** Top 2–3 reasons behind the pick, each with the number that drives it. */
+  reasons?: string[];
   homeStrength?: TeamStrength;
   awayStrength?: TeamStrength;
   dataQuality: "full" | "partial";

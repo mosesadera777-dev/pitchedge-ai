@@ -1,0 +1,108 @@
+"use client";
+
+import { Target } from "lucide-react";
+import { useModelAccuracy } from "../hooks/use-api";
+import type { Scores } from "../lib/model-evaluation";
+import { Skeleton } from "./ui/Skeleton";
+
+const f3 = (v: number) => (Number.isFinite(v) ? v.toFixed(3) : "—");
+const pct = (v: number) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : "—");
+
+/** Green when the scoreline model beats the comparison (lower is better). */
+const tone = (model: number, other: number) => (model < other ? "text-emerald-300" : "text-amber-300");
+
+function Row({ label, n, model, baseline, baseRate, strong }: { label: string; n: number; model: Scores; baseline: Scores; baseRate: Scores; strong?: boolean }) {
+  return (
+    <tr className={`border-b border-slate-800/40 last:border-0 ${strong ? "font-semibold" : ""}`}>
+      <td className="py-2 text-slate-200">{label}</td>
+      <td className="py-2 text-right text-slate-400">{n}</td>
+      <td className={`py-2 text-right ${tone(model.logLoss, baseline.logLoss)}`}>{f3(model.logLoss)}</td>
+      <td className="py-2 text-right text-slate-400">{f3(baseline.logLoss)}</td>
+      <td className="hidden py-2 text-right text-slate-500 sm:table-cell">{f3(baseRate.logLoss)}</td>
+      <td className={`py-2 text-right ${tone(model.brier, baseline.brier)}`}>{f3(model.brier)}</td>
+      <td className="hidden py-2 text-right text-slate-400 sm:table-cell">{f3(baseline.brier)}</td>
+      <td className="py-2 text-right text-slate-200">{pct(model.accuracy)}</td>
+    </tr>
+  );
+}
+
+export default function ModelAccuracy() {
+  const { data, error, isLoading } = useModelAccuracy();
+
+  return (
+    <section className="rounded-2xl border border-slate-800/80 bg-slate-900/40 p-4 sm:p-5" aria-label="Model accuracy">
+      <div className="flex items-start gap-2">
+        <Target size={16} className="mt-0.5 text-emerald-300" />
+        <div>
+          <h2 className="text-sm font-semibold text-white">Model accuracy (walk-forward backtest)</h2>
+          <p className="text-[11px] text-slate-500">
+            Every match predicted only from results before it. Log-loss and Brier score: lower is better. Compared with the previous ratings model and naive home/draw/away base rates.
+          </p>
+        </div>
+      </div>
+
+      <div className="mt-4">
+        {isLoading && !data ? (
+          <Skeleton className="h-40 rounded-xl" />
+        ) : error && !data ? (
+          <p className="text-xs text-slate-400">Model accuracy is unavailable right now.</p>
+        ) : !data || data.source === "unavailable" ? (
+          <p className="text-xs text-slate-400">{data?.reason ?? "Backtests need live results."}</p>
+        ) : (
+          <div className="space-y-4">
+            {data.leagues.length === 0 ? (
+              <p className="text-xs text-slate-400">Backtests are still being prepared — check back in a few minutes.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[520px] text-xs tabular-nums">
+                  <thead className="text-[11px] text-slate-500">
+                    <tr className="border-b border-slate-800/80">
+                      <th scope="col" className="py-2 text-left font-medium">League</th>
+                      <th scope="col" className="py-2 text-right font-medium">Matches</th>
+                      <th scope="col" className="py-2 text-right font-medium">Log-loss</th>
+                      <th scope="col" className="py-2 text-right font-medium">Old</th>
+                      <th scope="col" className="hidden py-2 text-right font-medium sm:table-cell">Base rate</th>
+                      <th scope="col" className="py-2 text-right font-medium">Brier</th>
+                      <th scope="col" className="hidden py-2 text-right font-medium sm:table-cell">Old</th>
+                      <th scope="col" className="py-2 text-right font-medium">Fav. won</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.leagues.map((l) => (
+                      <Row key={l.code} label={l.name} n={l.summary.n} model={l.summary.model} baseline={l.summary.baseline} baseRate={l.summary.baseRate} />
+                    ))}
+                    {data.pooled && data.leagues.length > 1 && (
+                      <Row label="All leagues" n={data.pooled.n} model={data.pooled.model} baseline={data.pooled.baseline} baseRate={data.pooled.baseRate} strong />
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {data.reliability.some((b) => b.n > 0) && (
+              <div>
+                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Calibration: favourite&apos;s predicted chance vs how often it won</div>
+                <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] tabular-nums">
+                  {data.reliability
+                    .filter((b) => b.n > 0)
+                    .map((b) => (
+                      <span key={b.from} className="rounded-md bg-slate-950/60 px-2 py-1 text-slate-300 ring-1 ring-inset ring-slate-800">
+                        {pct(b.from)}–{pct(b.to)}: predicted <strong className="text-white">{pct(b.predicted)}</strong>, won{" "}
+                        <strong className="text-white">{pct(b.observed)}</strong> <span className="text-slate-500">({b.n})</span>
+                      </span>
+                    ))}
+                </div>
+              </div>
+            )}
+
+            <p className="text-[11px] leading-relaxed text-slate-500">
+              Isotonic calibration: {data.calibration.adopted ? "applied" : "not applied"} — {data.calibration.reason}
+              {data.calibration.holdout ? ` (held-out log-loss ${f3(data.calibration.holdout.raw)} raw vs ${f3(data.calibration.holdout.calibrated)} calibrated, ${data.calibration.holdout.n} matches)` : ""}.
+              {data.pending.length ? ` Still loading: ${data.pending.join(", ")}.` : ""} Past accuracy does not guarantee future results.
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

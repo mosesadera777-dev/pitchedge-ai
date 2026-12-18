@@ -6,6 +6,7 @@ import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis
 import { useMatches } from "../hooks/use-api";
 import { CATEGORY_META, CATEGORY_ORDER } from "../lib/categories";
 import { formatKickoff } from "../lib/format";
+import ModelAccuracy from "./ModelAccuracy";
 import { Skeleton } from "./ui/Skeleton";
 import { EmptyState, ErrorState } from "./ui/States";
 
@@ -140,6 +141,8 @@ export default function AnalyticsView() {
           </table>
         </Panel>
       </div>
+
+      <ModelAccuracy />
     </div>
   );
 }

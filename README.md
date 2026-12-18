@@ -109,6 +109,34 @@ viewer's own timezone.
 
 ### The prediction model
 
+**Dixon-Coles scoreline model (v2, used whenever a league's season results are loaded):**
+
+1. **Team strengths.** Each team gets an attack multiplier A and a defence multiplier D (1.00 = league average),
+   plus a league home-advantage multiplier H, fitted to this season's finished results (football-data.org;
+   last season is added early in the season). Expected goals: λ = M·H·A<sub>home</sub>·D<sub>away</sub> and
+   μ = M·A<sub>away</sub>·D<sub>home</sub>.
+2. **Time decay.** Each past match is weighted exp(−ln 2 · age / 120 days), so recent form counts most, and each team
+   gets 3 pseudo-games at league average so small samples are shrunk toward average.
+3. **Fitting.** Weighted Poisson maximum likelihood by iterative proportional fitting, then the Dixon-Coles low-score
+   correction ρ (which fixes independent Poisson's underestimate of 0-0 and 1-1) by weighted likelihood.
+4. **Scoreline grid.** Every score from 0-0 to 10-10 gets a probability, giving 1X2, over/under 2.5, both teams to
+   score and the likeliest exact scores from one distribution.
+5. **Validation.** A strict walk-forward backtest refits weekly using only earlier results and reports log-loss,
+   Brier score and how often the favourite won, against the previous ratings model and naive base rates, per league
+   (`GET /api/model/accuracy`, Analytics page).
+6. **Calibration.** Isotonic regression fitted on the backtest is applied only if it lowers log-loss on the most
+   recent 30% of backtest predictions when fitted on the earlier 70%.
+7. **Reasons.** Each pick lists up to 3 reasons with the numbers behind them (expected goals, attack/defence
+   multipliers, table, likeliest score).
+
+Results are cached for 12 hours (7 days stale); one `/api/matches` request loads at most 2 uncached leagues and the
+accuracy endpoint at most 3, so football-data.org's 10 requests/minute is respected. Backtests cost about 0.2–0.3 s of
+CPU per league and are cached for 24 hours (the Workers paid plan's CPU limit is comfortably above this; the free
+plan's 10 ms is not). This is goals-based expected goals, not shot-level xG.
+
+**Ratings model (fallback** for leagues whose results aren't loaded yet, demo mode, and teams with fewer than 4
+time-weighted games):
+
 1. **Team rating** = points per game + 0.35 × goal difference per game + 0.15 × (recent-form PPG − season PPG).
 2. **Δ** = home rating − away rating + 0.30 home advantage.
 3. **Ordered-logit split:** P(home) = σ(0.95·Δ − 0.5), P(away) = σ(−0.95·Δ − 0.5), and the draw takes the rest.
@@ -383,6 +411,7 @@ makes it useful as a health check.
 | `POST /api/auth/login` | `{ password }` → sets the session cookie. `401` wrong password, `429` rate-limited. |
 | `POST /api/auth/logout` | Clears the session cookie. |
 | `GET /api/auth/session` | `{ authenticated, authConfigured }` |
+| `GET /api/model/accuracy` | Walk-forward backtest per league: `{ source, leagues[{ code, name, summary: { n, model, baseline, baseRate } }], pooled, calibration, reliability[], pending[] }`, where each score is `{ n, logLoss, brier, accuracy }`. Public, rate-limited. |
 | `GET /api/health` | Service configuration and model version. |
 
 🔒 = admin session required. Write requests must be same-origin, `application/json`, and within the size limits.
@@ -398,7 +427,10 @@ Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong co
   settled manually.
 - **Player props** use season-level leaderboards (about 20 players per board per league), so squad players outside
   the leaders aren't projected. They also don't know lineups or injuries.
-- The model uses season aggregates only: no injuries, lineups or market odds. Treat outputs accordingly.
+- The match model uses goals only (no shot-level xG, injuries, lineups or rest days) and doesn't model cups or
+  European games. Roadmap: Elo blended with Dixon-Coles, rest days and odds movement (phase 2); injuries and
+  lineups for featured fixtures within the API-Football quota (phase 3); shot-level xG and a gradient-boosted
+  layer only with a paid data feed and enough labelled history.
 
 ## License
 
