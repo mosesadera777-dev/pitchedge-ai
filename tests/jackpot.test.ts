@@ -93,7 +93,7 @@ describe("single-outcome picks", () => {
 
   it("is upfront when no data was found", () => {
     const reasons = pickReasons(leg(0.44, 0.28, 0.28, { source: "none", confidence: 5, dataGaps: ["\"X FC\" wasn't found"] }), "1");
-    expect(reasons[0]).toMatch(/No team data or odds found/);
+    expect(reasons[0]).toMatch(/Not priced: no team data and no live odds found/);
     expect(reasons[1]).toMatch(/wasn't found/);
   });
 });

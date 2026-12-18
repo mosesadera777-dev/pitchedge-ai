@@ -13,6 +13,7 @@ export async function GET() {
         footballData: Boolean(process.env.FOOTBALL_DATA_API_KEY?.trim()),
         database: Boolean(process.env.DATABASE_URL?.trim()),
         apiFootball: Boolean(process.env.API_FOOTBALL_KEY?.trim()),
+        oddsApi: Boolean(process.env.THE_ODDS_API_KEY?.trim()),
       },
     },
     { headers: { "Cache-Control": "no-store" } }

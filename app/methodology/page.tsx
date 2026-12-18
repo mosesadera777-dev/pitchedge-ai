@@ -60,10 +60,11 @@ export default function MethodologyPage() {
 
       <LegalSection title="Jackpot analyzer">
         <ul>
-          <li>Every match gets exactly one pick: <strong>1</strong> (home win), <strong>X</strong> (draw) or <strong>2</strong> (away win). For independent matches, picking each leg&apos;s most likely outcome maximises the chance of the whole ticket landing, so the pick is always the outcome with the highest probability — there are no double-chance or full covers.</li>
+          <li>Every match gets exactly one pick: <strong>1</strong> (home win), <strong>X</strong> (draw) or <strong>2</strong> (away win). There are no double-chance or full covers. The pick is normally the outcome with the highest blended probability, with two rules applied as if real money were on the ticket: a heavy market favourite (60%+ implied) is never opposed without verified team news, and tight, low-scoring games with a draw of 28%+ (within 3 points of the top outcome) are picked as a draw rather than defaulting to the home side.</li>
+          <li>Live 1X2 odds come from The Odds API for top leagues and lower divisions (Championship, League One and Two, Segunda División, Belgian First Division and others when active). Each bookmaker&apos;s prices are converted to probabilities (1/odds, normalised to remove the margin) and averaged, then blended 60/40 with the team model when three or more bookmakers price the game. Odds are cached for 45 minutes.</li>
           <li>Team data comes from football-data.org league tables (top five leagues plus Eredivisie, Primeira Liga, Championship and Brasileirão) and, for any other league (lower divisions, Romania, Belgium, the French National and more), from API-Football: league position, points per game, goals scored and conceded, home-only and away-only records, last-5 form and up to 10 head-to-head meetings.</li>
-          <li>Probabilities use the same rating curve as the match model, with venue records weighted 35% when a team has played at least 4 home (or away) games, head-to-head blended in at up to 15%, and ratings from different leagues shrunk by 30%. Pasted odds are de-margined and blended 50/50 with the model.</li>
-          <li>Confidence (1–100) combines how far the pick is ahead of the other two outcomes with the quality of the data behind it. When a team can&apos;t be found anywhere, the leg is marked <strong>LOW DATA</strong> and the reason is shown — no generic numbers are presented as analysis.</li>
+          <li>Probabilities use the same rating curve as the match model, with venue records weighted 35% when a team has played at least 4 home (or away) games, head-to-head blended in at up to 15%, ratings from different leagues shrunk by 30%, and 30% of the split from a Poisson scoreline model on goals scored and conceded. Pasted odds take priority over live odds and are blended 50/50 with the model.</li>
+          <li>Confidence (1–100) combines how far the pick is ahead of the other two outcomes with the quality of the data behind it. When neither team nor any odds can be found, the leg is shown as <strong>not priced</strong> (LOW DATA) with the reason — no generic numbers are presented as analysis.</li>
           <li><strong>ANCHOR</strong>: pick ≥ 60% with solid data. <strong>DRAW WATCH</strong>: draw ≥ 29%, or evenly matched sides. <strong>UPSET ALERT</strong>: favourite under 50% with an underdog ≥ 27%, or model and market disagree. The tool also shows the chance of N, N−1, N−2 and N−3 correct.</li>
         </ul>
       </LegalSection>
@@ -83,7 +84,7 @@ export default function MethodologyPage() {
 
       <LegalSection title="Known limitations">
         <ul>
-          <li>The model uses league-level statistics only — no expected-goals (xG) shot data, lineups, injuries or market prices.</li>
+          <li>The model uses league-level statistics and, for jackpots, bookmaker prices — no expected-goals (xG) shot data, lineups or injuries.</li>
           <li>Cup and European fixtures are not modelled; early-season ratings rest on few games.</li>
           <li>Outputs are estimates for information and education. They are not betting or financial advice.</li>
         </ul>

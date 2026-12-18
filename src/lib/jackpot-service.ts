@@ -13,9 +13,10 @@ import {
 } from "./jackpot";
 import { edgeScore, fixtureModel, partialModel, type FixtureModel } from "./jackpot-model";
 import { LEAGUES, TABLE_COMPETITIONS } from "./leagues";
+import { getOddsApiClient, loadLiveOdds, type LeagueHint, type LiveOddsMatch } from "./live-odds-service";
+import type { OddsApiClient } from "./odds-api";
 import { getMatches } from "./matches-service";
 import { teamNamesMatch } from "./player-props";
-import { HOME_ADVANTAGE, probabilitiesFromDelta } from "./prediction";
 import { getSharedCache } from "./shared-cache";
 import { utcDateKey } from "./slips";
 import { getCompetitionTables } from "./standings-service";
@@ -99,6 +100,8 @@ export interface AnalyzeDeps {
   loadTables?: (live: boolean) => Promise<LoadedTable[]>;
   /** Override the resolver (tests). */
   resolver?: TeamResolver;
+  /** The Odds API client; null disables live odds (default: from THE_ODDS_API_KEY in live mode). */
+  odds?: OddsApiClient | null;
   now?: () => Date;
 }
 
@@ -143,8 +146,25 @@ async function defaultTables(live: boolean): Promise<LoadedTable[]> {
   return loaded.filter((t): t is LoadedTable => t !== null);
 }
 
-/** Baseline with no data at all: home advantage is the only signal. */
-const NO_DATA_PROBS = probabilitiesFromDelta(HOME_ADVANTAGE);
+/** No team data and no odds: uniform, i.e. explicitly unpriced (never shown as a forecast). */
+const UNPRICED: Probs = { home: 1 / 3, draw: 1 / 3, away: 1 / 3 };
+
+/** Market weight in the blend: live consensus of 3+ books is sharper than one pasted price. */
+function marketWeight(source: "live" | "user", bookmakers: number): number {
+  return source === "live" && bookmakers >= 3 ? 0.6 : 0.5;
+}
+
+function leagueHints(match: FootballMatch | undefined, ...teams: LookupResult[]): LeagueHint[] {
+  const hints: LeagueHint[] = [];
+  if (match) hints.push({ code: match.leagueCode, name: match.league });
+  for (const t of teams) {
+    if (!t.team) continue;
+    const p = t.team.profile;
+    const code = TABLE_COMPETITIONS.find((l) => l.name === p.league && l.country === p.country)?.code;
+    hints.push({ code, name: p.league, country: p.country });
+  }
+  return hints;
+}
 
 export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}): Promise<AnalyzeResponse> {
   const now = (deps.now ?? (() => new Date()))();
@@ -178,16 +198,38 @@ export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}
     })
   );
 
+  // Live 1X2 odds from The Odds API for fixtures without pasted odds (never in demo mode).
+  const oddsClient = deps.odds !== undefined ? deps.odds : matches.source === "live" ? getOddsApiClient() : null;
+  const needOdds = req.fixtures.map((f, i) => (f.odds ? null : i)).filter((i): i is number => i !== null);
+  const liveOdds =
+    matches.source === "live" || deps.odds
+      ? await loadLiveOdds(
+          needOdds.map((i) => ({ home: req.fixtures[i].home, away: req.fixtures[i].away, leagues: leagueHints(resolved[i].match, resolved[i].home, resolved[i].away) })),
+          oddsClient,
+          now
+        )
+      : null;
+  const liveFor: Array<LiveOddsMatch | null> = req.fixtures.map(() => null);
+  needOdds.forEach((fixtureIndex, j) => (liveFor[fixtureIndex] = liveOdds?.matches[j] ?? null));
+
   const gaps: string[] = [];
   const legs: JackpotLegInput[] = req.fixtures.map((f, i) => {
     const { home, away, match } = resolved[i];
-    const market = f.odds ? impliedFromOdds(f.odds) ?? undefined : undefined;
+    const live = liveFor[i];
+    const userMarket = f.odds ? impliedFromOdds(f.odds) ?? undefined : undefined;
+    const market = userMarket ?? live?.probs;
+    const marketSource: "live" | "user" | undefined = userMarket ? "user" : live ? "live" : undefined;
+    const marketOdds = userMarket && f.odds ? { home: f.odds[0], draw: f.odds[1], away: f.odds[2] } : live?.averageOdds;
+    const bookmakers = marketSource === "live" ? live!.bookmakers : undefined;
     const dataGaps = [home, away].flatMap((r) => (r.team ? [] : [r.gap]));
     gaps.push(...dataGaps);
     const dataSources = [...new Set([home, away].flatMap((r) => (r.team ? [r.team.source] : [])))];
     const meetings = h2h[i];
     if (meetings) dataSources.push(`head-to-head: last ${meetings.played} meetings (API-Football)`);
-    if (market) dataSources.push("your bookmaker odds");
+    if (marketSource === "user") dataSources.push("your bookmaker odds");
+    if (marketSource === "live") {
+      dataSources.push(`The Odds API: live 1X2 from ${live!.bookmakers} bookmaker${live!.bookmakers === 1 ? "" : "s"} (${live!.sportTitle}${live!.stale ? ", cached" : ""})`);
+    }
 
     let model: FixtureModel | null = null;
     if (home.team && away.team) model = fixtureModel(home.team.profile, away.team.profile, meetings ?? undefined);
@@ -198,29 +240,43 @@ export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}
       model = { probs: pct(match), confidence: match.confidence, evidence: [], dataQuality: "full" };
     }
 
-    const league = match?.league ?? (home.team && away.team && home.team.profile.league === away.team.profile.league ? home.team.profile.league : home.team?.profile.league ?? away.team?.profile.league);
-    const base = { home: f.home, away: f.away, league, kickoff: match?.kickoff, dataSources, dataGaps };
+    const league =
+      match?.league ??
+      (home.team && away.team && home.team.profile.league === away.team.profile.league ? home.team.profile.league : home.team?.profile.league ?? away.team?.profile.league) ??
+      live?.sportTitle;
+    const base = {
+      home: f.home,
+      away: f.away,
+      league,
+      kickoff: match?.kickoff ?? live?.commenceTime,
+      dataSources,
+      dataGaps,
+      ...(market ? { marketProbs: market, marketOdds, marketSource, bookmakers } : {}),
+      ...(model?.expectedGoals ? { expectedGoals: model.expectedGoals } : {}),
+    };
 
     if (model && market) {
+      const w = marketWeight(marketSource!, bookmakers ?? 1);
+      const agree = rankOutcomes(model.probs)[0] === rankOutcomes(market)[0];
       return {
         ...base,
         probs: {
-          home: (model.probs.home + market.home) / 2,
-          draw: (model.probs.draw + market.draw) / 2,
-          away: (model.probs.away + market.away) / 2,
+          home: (1 - w) * model.probs.home + w * market.home,
+          draw: (1 - w) * model.probs.draw + w * market.draw,
+          away: (1 - w) * model.probs.away + w * market.away,
         },
         source: "blend",
-        // Agreement between the model and the market raises confidence a little.
-        confidence: Math.min(100, model.confidence + (rankOutcomes(model.probs)[0] === rankOutcomes(market)[0] ? 5 : -5)),
-        marketProbs: market,
+        // Agreement between team data and the market raises confidence; disagreement lowers it.
+        // A partial model (one team found) is lifted by the market, but stays below full data.
+        confidence: Math.min(model.dataQuality === "full" ? 100 : 60, Math.max(model.confidence, model.dataQuality === "full" ? 0 : oddsConfidence(market) - 5) + (agree ? 5 : -5)),
         evidence: model.evidence,
       };
     }
     if (model) {
       return { ...base, probs: model.probs, source: model.dataQuality === "full" ? "model" : "partial", confidence: model.confidence, evidence: model.evidence };
     }
-    if (market) return { ...base, probs: market, source: "odds", confidence: oddsConfidence(market), marketProbs: market };
-    return { ...base, probs: NO_DATA_PROBS, source: "none", confidence: 5 };
+    if (market) return { ...base, probs: market, source: "odds", confidence: oddsConfidence(market) };
+    return { ...base, probs: UNPRICED, source: "none", confidence: 1 };
   });
 
   const notes: string[] = [];
@@ -229,14 +285,20 @@ export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}
   notes.push(
     `${full}/${legs.length} legs priced from both teams' real data` +
       (count("partial") ? `, ${count("partial")} from one team's data` : "") +
-      (count("odds") ? `, ${count("odds")} from your odds only` : "") +
+      (count("odds") ? `, ${count("odds")} from odds only` : "") +
       (count("none") ? `, ${count("none")} with no data found` : "") +
       "."
   );
   const uniqueGaps = [...new Set(gaps)];
   if (uniqueGaps.length) notes.push(`Missing data: ${uniqueGaps.slice(0, 4).join("; ")}${uniqueGaps.length > 4 ? ` (+${uniqueGaps.length - 4} more)` : ""}.`);
-  if (count("none") + count("partial") > 0) {
-    notes.push('Adding 1X2 odds after the team names (e.g. "Home vs Away 2.10 3.30 3.40") sharpens legs with missing data.');
+  const liveCount = legs.filter((l) => l.marketSource === "live").length;
+  if (liveOdds && !liveOdds.unavailable && needOdds.length) {
+    notes.push(`Live market odds (The Odds API) matched for ${liveCount}/${needOdds.length} leg${needOdds.length === 1 ? "" : "s"} without pasted odds.`);
+  }
+  if (liveOdds?.unavailable) notes.push(`Live odds off: ${liveOdds.unavailable}.`);
+  if (liveOdds?.failures.length) notes.push(`Live odds gaps: ${liveOdds.failures.slice(0, 3).join("; ")}.`);
+  if (count("none") > 0) {
+    notes.push(`${count("none")} leg${count("none") === 1 ? " is" : "s are"} not priced (no team data or odds found). Add 1X2 odds after the team names (e.g. "Home vs Away 2.10 3.30 3.40") to price ${count("none") === 1 ? "it" : "them"}.`);
   }
   if (matches.source !== "live") notes.push("Demo mode: teams are matched against the demo tables only; no live lookups are made.");
 
