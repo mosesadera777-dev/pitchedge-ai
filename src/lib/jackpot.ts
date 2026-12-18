@@ -1,10 +1,15 @@
 /**
  * Jackpot analyzer — strict single-outcome picks.
  *
- * Every leg gets exactly one selection: 1 (home win), X (draw) or 2 (away win). For
- * independent legs, picking each leg's most likely outcome maximises both the chance of
- * each leg landing and the chance of the whole ticket landing, so the pick is always the
- * highest-probability outcome — no double-chance or full covers.
+ * Every leg gets exactly one selection: 1 (home win), X (draw) or 2 (away win) — never a
+ * double-chance (1X / X2 / 12) or full cover. Picks are made as if our own money were on
+ * the whole ticket:
+ *   - normally the most likely outcome of the blended model + market probabilities;
+ *   - market check: never against a heavy market favourite (≥ 60% implied), because we
+ *     have no verified team news, injury or rotation information that would justify it;
+ *   - draw catch: tight (sides within 10 pts), low-scoring games with a strong draw
+ *     probability (≥ 28%, within 3 pts of the top outcome) are picked X instead of
+ *     defaulting to the home side. This gives up at most 3 pts of hit-rate on that leg.
  *
  * Probabilities come from team data wherever it can be found (see jackpot-service.ts);
  * this module classifies each leg, explains why its pick beats the other two outcomes,
@@ -15,9 +20,11 @@ import type { Evidence } from "./jackpot-model";
 
 export type Outcome = "1" | "X" | "2";
 export type JackpotBadge = "ANCHOR" | "DRAW WATCH" | "UPSET ALERT" | "LOW DATA";
+/** Why the pick was chosen: top probability, the market-favourite guard, or draw catching. */
+export type PickRule = "top" | "market" | "draw";
 /**
  * model: both teams' data found · partial: one team's data found · blend: model + odds ·
- * odds: bookmaker odds only · none: nothing found (home-advantage baseline).
+ * odds: bookmaker odds only · none: no team data and no odds (not priced).
  */
 export type ProbabilitySource = "model" | "partial" | "blend" | "odds" | "none";
 
@@ -35,8 +42,16 @@ export interface JackpotLegInput {
   confidence: number; // 1–100
   league?: string;
   kickoff?: string;
-  /** De-margined bookmaker probabilities when the user supplied odds. */
+  /** De-margined bookmaker probabilities (live consensus or the user's pasted odds). */
   marketProbs?: Probs;
+  /** Decimal 1X2 prices behind marketProbs (live: average across bookmakers). */
+  marketOdds?: { home: number; draw: number; away: number };
+  /** "live": The Odds API consensus · "user": odds pasted with the fixture. */
+  marketSource?: "live" | "user";
+  /** Bookmakers in the live consensus. */
+  bookmakers?: number;
+  /** Model expected goals, when both teams have data. */
+  expectedGoals?: { home: number; away: number };
   /** Model evidence used to explain the pick. */
   evidence?: Evidence[];
   /** Where the numbers came from, e.g. "football-data.org (Eredivisie)". */
@@ -49,6 +64,7 @@ export interface JackpotLeg extends JackpotLegInput {
   index: number;
   /** The single final selection. */
   pick: Outcome;
+  pickRule: PickRule;
   /** Winning team name, or "Draw". */
   pickLabel: string;
   pickProbability: number; // 0–1
@@ -114,9 +130,37 @@ export function rankOutcomes(p: Probs): Outcome[] {
   return [...OUTCOMES].sort((a, b) => probOf(p, b) - probOf(p, a) || OUTCOMES.indexOf(a) - OUTCOMES.indexOf(b));
 }
 
-/** The single final selection: always the most likely outcome. */
+/** The most likely outcome (before the market and draw rules). */
 export function pickOutcome(p: Probs): Outcome {
   return rankOutcomes(p)[0];
+}
+
+/** Implied probability at which a market favourite is never opposed without team news. */
+export const HEAVY_FAVOURITE = 0.6;
+/** Draw catching thresholds. */
+export const DRAW_CATCH = { minDraw: 0.28, maxSideGap: 0.1, maxDeficit: 0.03, maxGoals: 2.6, minDrawNoGoals: 0.3 } as const;
+
+/** True for a tight, low-scoring game where the draw is a live single pick. */
+export function isDrawCandidate(p: Probs, expectedGoals?: { home: number; away: number }): boolean {
+  const top = Math.max(p.home, p.away);
+  if (p.draw >= top) return true;
+  if (p.draw < DRAW_CATCH.minDraw || Math.abs(p.home - p.away) > DRAW_CATCH.maxSideGap || top - p.draw > DRAW_CATCH.maxDeficit) return false;
+  // Low-scoring: from the model's expected goals, or (odds only) a market draw price of 30%+.
+  return expectedGoals ? expectedGoals.home + expectedGoals.away <= DRAW_CATCH.maxGoals : p.draw >= DRAW_CATCH.minDrawNoGoals;
+}
+
+/** The single final selection and the rule that produced it. */
+export function choosePick(leg: Pick<JackpotLegInput, "probs" | "source" | "marketProbs" | "expectedGoals">): { pick: Outcome; rule: PickRule } {
+  const top = pickOutcome(leg.probs);
+  if (leg.source === "none") return { pick: top, rule: "top" };
+  if (leg.marketProbs) {
+    const fav = pickOutcome(leg.marketProbs);
+    if (fav !== "X" && probOf(leg.marketProbs, fav) >= HEAVY_FAVOURITE) {
+      return { pick: fav, rule: fav === top ? "top" : "market" };
+    }
+  }
+  if (top !== "X" && isDrawCandidate(leg.probs, leg.expectedGoals)) return { pick: "X", rule: "draw" };
+  return { pick: top, rule: "top" };
 }
 
 export function outcomeLabel(o: Outcome, home: string, away: string): string {
@@ -127,11 +171,11 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 
 /* ---------------- Classification ---------------- */
 
-export function classifyLeg(leg: JackpotLegInput): JackpotBadge[] {
-  // With no data at all, draw / upset flags would be read off a baseline, not evidence.
+export function classifyLeg(leg: JackpotLegInput, pick: Outcome = pickOutcome(leg.probs)): JackpotBadge[] {
+  // With no data at all, draw / upset flags would be read off nothing.
   if (leg.source === "none") return ["LOW DATA"];
   const p = leg.probs;
-  const [fav] = rankOutcomes(p);
+  const fav = pick;
   const pf = probOf(p, fav);
   const badges: JackpotBadge[] = [];
   const lowData = leg.source === "partial" || leg.confidence < 35;
@@ -140,7 +184,7 @@ export function classifyLeg(leg: JackpotLegInput): JackpotBadge[] {
   const closeSides = Math.abs(p.home - p.away) <= 0.1;
   if (fav !== "X" && (p.draw >= 0.29 || (closeSides && p.draw >= 0.25))) badges.push("DRAW WATCH");
   const underdog = fav === "1" ? p.away : fav === "2" ? p.home : Math.min(p.home, p.away);
-  const marketDisagrees = Boolean(leg.marketProbs && leg.source !== "odds" && rankOutcomes(leg.marketProbs)[0] !== fav);
+  const marketDisagrees = Boolean(leg.marketProbs && leg.source !== "odds" && fav !== "X" && rankOutcomes(leg.marketProbs)[0] !== fav);
   if ((fav !== "X" && pf < 0.5 && underdog >= 0.27) || marketDisagrees) badges.push("UPSET ALERT");
   if (lowData) badges.push("LOW DATA");
   return badges;
@@ -150,17 +194,32 @@ export function classifyLeg(leg: JackpotLegInput): JackpotBadge[] {
  * One or two short reasons why the pick beats the other two outcomes: the strongest
  * piece of evidence pointing at it, then the probability margin (or the market view).
  */
-export function pickReasons(leg: JackpotLegInput, pick: Outcome): string[] {
+export function pickReasons(leg: JackpotLegInput, pick: Outcome, rule: PickRule = "top"): string[] {
   const p = leg.probs;
-  const [, second, third] = rankOutcomes(p);
+  const [second, third] = rankOutcomes(p).filter((o) => o !== pick);
   const label = (o: Outcome) => (o === "X" ? "draw" : outcomeLabel(o, leg.home, leg.away));
   const margin = Math.round((probOf(p, pick) - probOf(p, second)) * 100);
   const reasons: string[] = [];
 
   if (leg.source === "none") {
-    reasons.push("No team data or odds found — only home advantage separates the outcomes; treat as a guess");
+    reasons.push("Not priced: no team data and no live odds found — the home side is a placeholder, not a call");
     if (leg.dataGaps?.length) reasons.push(leg.dataGaps[0]);
     return reasons.slice(0, 2);
+  }
+  const books = leg.marketSource === "live" ? `${leg.bookmakers ?? 0} bookmaker${leg.bookmakers === 1 ? "" : "s"}` : "your odds";
+
+  if (rule === "market" && leg.marketProbs) {
+    const odds = leg.marketOdds ? ` (${(pick === "1" ? leg.marketOdds.home : pick === "2" ? leg.marketOdds.away : leg.marketOdds.draw).toFixed(2)})` : "";
+    reasons.push(`Market check: ${label(pick)} is a heavy ${pct(probOf(leg.marketProbs, pick))} favourite${odds} across ${books}`);
+    reasons.push("Team data leans the other way, but with no verified injury, rotation or team news to justify an upset we don't oppose the favourite");
+    return reasons;
+  }
+  if (rule === "draw") {
+    const xg = leg.expectedGoals ? `, ~${(leg.expectedGoals.home + leg.expectedGoals.away).toFixed(1)} goals expected` : "";
+    reasons.push(`Draw flagged: X ${pct(p.draw)} with the sides level (1 ${pct(p.home)} / 2 ${pct(p.away)})${xg}`);
+    const support = (leg.evidence ?? []).filter((e) => e.favours === "draw" && e.weight > 0).sort((a, b) => b.weight - a.weight)[0];
+    reasons.push(support?.text ?? (leg.marketProbs ? `Market prices the draw at ${pct(leg.marketProbs.draw)} (${books})` : "Tight, low-scoring matchup — no side has a clear edge"));
+    return reasons;
   }
 
   const side = SIDE_OF[pick];
@@ -174,8 +233,8 @@ export function pickReasons(leg: JackpotLegInput, pick: Outcome): string[] {
     const agrees = rankOutcomes(leg.marketProbs)[0] === pick;
     reasons.push(
       agrees
-        ? `${pct(probOf(p, pick))} for ${label(pick)} — the bookmaker's odds agree, ${margin} pts ahead of ${label(second)} (${pct(probOf(p, second))})`
-        : `${pct(probOf(p, pick))} for ${label(pick)} after blending model and odds; the market leans ${label(rankOutcomes(leg.marketProbs)[0])}`
+        ? `${pct(probOf(p, pick))} for ${label(pick)} — the market agrees (${books}), ${margin} pts ahead of ${label(second)} (${pct(probOf(p, second))})`
+        : `${pct(probOf(p, pick))} for ${label(pick)} after blending team data and odds; the market (${books}) leans ${label(rankOutcomes(leg.marketProbs)[0])}`
     );
   } else {
     reasons.push(
@@ -208,16 +267,17 @@ export function atLeast(dist: number[], k: number): number {
 export function analyzeJackpot(inputs: JackpotLegInput[]): JackpotAnalysis {
   const legs: JackpotLeg[] = inputs.map((input, index) => {
     const l = { ...input, probs: normalizeProbs(input.probs), confidence: Math.round(Math.min(100, Math.max(1, input.confidence))) };
-    const pick = pickOutcome(l.probs);
+    const { pick, rule } = choosePick(l);
     return {
       ...l,
       index,
       pick,
+      pickRule: rule,
       pickLabel: outcomeLabel(pick, l.home, l.away),
       pickProbability: probOf(l.probs, pick),
       uncertainty: uncertainty(l.probs),
-      badges: classifyLeg(l),
-      reasons: pickReasons(l, pick),
+      badges: classifyLeg(l, pick),
+      reasons: pickReasons(l, pick, rule),
     };
   });
 
@@ -301,9 +361,11 @@ export function formatJackpotTicket(operator: string, analysis: JackpotAnalysis,
   for (const l of analysis.legs) {
     const p = l.probs;
     const tag = l.badges.length ? ` [${l.badges.join(", ")}]` : "";
+    const split = l.source === "none" ? "not priced" : `1 ${Math.round(p.home * 100)}% | X ${Math.round(p.draw * 100)}% | 2 ${Math.round(p.away * 100)}%`;
+    const odds = l.marketOdds ? ` · odds ${l.marketOdds.home.toFixed(2)}/${l.marketOdds.draw.toFixed(2)}/${l.marketOdds.away.toFixed(2)}` : "";
     lines.push(
       `${String(l.index + 1).padStart(2, " ")}. ${l.home} vs ${l.away} → ${l.pick} (${l.pickLabel})  ` +
-        `1 ${Math.round(p.home * 100)}% | X ${Math.round(p.draw * 100)}% | 2 ${Math.round(p.away * 100)}% · confidence ${l.confidence}${tag}`
+        `${split}${odds} · confidence ${l.confidence}${tag}`
     );
     for (const r of l.reasons) lines.push(`      - ${r}`);
   }

@@ -49,7 +49,7 @@ describe("POST /api/jackpots/analyze", () => {
     for (const l of body.analysis.legs) expect(["1", "X", "2"]).toContain(l.pick);
     expect(body.analysis.legs[0]).toMatchObject({ pick: "1", pickLabel: "Man City" });
     expect(body.analysis.summary).not.toHaveProperty("doublesUsed");
-    expect(body.notes[0]).toMatch(/2\/4 legs priced from both teams' real data, 1 from your odds only, 1 with no data found/);
+    expect(body.notes[0]).toMatch(/2\/4 legs priced from both teams' real data, 1 from odds only, 1 with no data found/);
   });
 
   it("rejects cross-origin requests (no third-party quota abuse)", async () => {

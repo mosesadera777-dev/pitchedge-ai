@@ -44,8 +44,8 @@ const SOURCE_LABEL: Record<JackpotLeg["source"], string> = {
   model: "team data",
   partial: "one team's data",
   blend: "team data + odds",
-  odds: "odds only",
-  none: "no data found",
+  odds: "market odds",
+  none: "not priced",
 };
 
 const PICK_STYLE: Record<Outcome, string> = {
@@ -113,22 +113,41 @@ function LegCard({ leg }: { leg: JackpotLeg }) {
         <div className="flex shrink-0 items-center gap-2 text-right">
           <div>
             <div className="text-[10px] uppercase tracking-wider text-slate-500">Final pick</div>
-            <div className="max-w-[9rem] truncate text-xs font-semibold text-white">{leg.pick === "X" ? "Draw" : `${leg.pickLabel} win`}</div>
+            <div className="max-w-[9rem] truncate text-xs font-semibold text-white">
+              {leg.source === "none" ? "Placeholder" : leg.pick === "X" ? "Draw" : `${leg.pickLabel} win`}
+            </div>
           </div>
           <div
-            className={`flex h-9 w-9 items-center justify-center rounded-lg text-base font-black ${PICK_STYLE[leg.pick]}`}
+            className={`flex h-9 w-9 items-center justify-center rounded-lg text-base font-black ${
+              leg.source === "none" ? "bg-slate-800 text-slate-400 ring-1 ring-inset ring-slate-700" : PICK_STYLE[leg.pick]
+            }`}
             aria-label={`Pick ${leg.pick}`}
           >
             {leg.pick}
           </div>
         </div>
       </div>
-      <OutcomeBar leg={leg} />
+      {leg.source === "none" ? (
+        <p className="rounded-md bg-slate-950/60 px-2.5 py-1.5 text-[11px] text-amber-300/90 ring-1 ring-inset ring-amber-500/20">
+          Not priced — no team data or market odds found. Add 1X2 odds to this line to analyse it.
+        </p>
+      ) : (
+        <OutcomeBar leg={leg} />
+      )}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px]">
-        <span className="tabular-nums text-slate-300">
-          1 <strong className="text-white">{p(leg.probs.home)}</strong> | X <strong className="text-white">{p(leg.probs.draw)}</strong> | 2{" "}
-          <strong className="text-white">{p(leg.probs.away)}</strong>
-        </span>
+        {leg.source !== "none" && (
+          <span className="tabular-nums text-slate-300">
+            <span className="text-slate-500">Blended </span>1 <strong className="text-white">{p(leg.probs.home)}</strong> | X{" "}
+            <strong className="text-white">{p(leg.probs.draw)}</strong> | 2 <strong className="text-white">{p(leg.probs.away)}</strong>
+          </span>
+        )}
+        {leg.marketOdds && (
+          <span className="tabular-nums text-slate-300" title={leg.marketSource === "live" ? "Average decimal odds across bookmakers (The Odds API)" : "Odds you pasted"}>
+            <span className="text-slate-500">{leg.marketSource === "live" ? "Live odds" : "Your odds"} </span>
+            {leg.marketOdds.home.toFixed(2)} / {leg.marketOdds.draw.toFixed(2)} / {leg.marketOdds.away.toFixed(2)}
+            {leg.marketSource === "live" && leg.bookmakers ? <span className="text-slate-500"> ({leg.bookmakers} books)</span> : null}
+          </span>
+        )}
         <span className="tabular-nums text-slate-400">
           Confidence <strong className={confidenceTone(leg.confidence)}>{leg.confidence}</strong>/100
         </span>
@@ -139,7 +158,9 @@ function LegCard({ leg }: { leg: JackpotLeg }) {
         ))}
       </div>
       <div>
-        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Key reason</div>
+        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+          Edge{leg.pickRule === "market" ? " · market check" : leg.pickRule === "draw" ? " · draw catch" : ""}
+        </div>
         <ul className="mt-0.5 space-y-0.5 text-[11px] leading-relaxed text-slate-300">
           {leg.reasons.map((r) => (
             <li key={r}>• {r}</li>
@@ -354,8 +375,9 @@ export default function JackpotsView() {
           <p className="max-w-xl text-[11px] text-slate-500">
             Every match gets exactly one pick — <strong className="text-slate-300">1</strong> home win,{" "}
             <strong className="text-slate-300">X</strong> draw or <strong className="text-slate-300">2</strong> away win — the
-            most likely outcome from real team data: league tables, home/away records, recent form and head-to-head,
-            looked up for lower and non-major leagues too.
+            sharpest single call from real team data (tables, home/away records, form, head-to-head, lower leagues
+            too) blended with live bookmaker 1X2 odds. Heavy market favourites are never opposed blind, and tight,
+            low-scoring games are flagged as draws.
           </p>
           <button
             type="button"

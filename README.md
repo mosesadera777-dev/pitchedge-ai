@@ -22,7 +22,7 @@ the model's real hit rate is always visible.
 | **+EV edge calculator** | On every fixture card and in the match drawer, **Compare Bookmaker Odds (+EV Edge)**: pick an outcome (model pick, home, draw or away), type decimal odds such as `2.15`, and instantly see the bookmaker's implied probability, PitchEdge AI's calibrated probability, the edge in points and a **+EV / −EV** badge (plus fair odds and a quarter-Kelly stake in the drawer). Runs entirely in the browser — no API calls. |
 | **Player props** | Anytime goalscorer, 1+ shot on target, assist and card probabilities with expected minutes and season form for every upcoming fixture — live from API-Football when `API_FOOTBALL_KEY` is set. |
 | **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. With a database, every live slip is **archived and auto-graded** — a public **Recent Graded Slips** section shows past slips with hit counts (e.g. `4/5 legs hit`), final scores and per-leg results. |
-| **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |
+| **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. With `THE_ODDS_API_KEY` set, **live 1X2 bookmaker odds** from The Odds API (top leagues and lower divisions) are de-vigged and blended in, and each leg shows its live market odds. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
 | **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles. |
 | **Track record** | Save picks to Postgres, settle them **automatically from official football-data.org full-time scores** (admin **Auto-Settle Finished Matches** button) or manually as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
@@ -146,9 +146,23 @@ Lineups and injuries are not known in advance, so every projection assumes the p
   50 or more, with a small bonus for home favourites, double-chance cover and tight defences.
 - **Slip metrics.** The combined probability assumes the matches are independent. Risk metrics are the expected
   number of losing legs, its standard deviation, the weakest leg and a variance label.
-- **Jackpot picks.** Every leg gets exactly one selection — `1`, `X` or `2` — the outcome with the highest
-  probability. For independent legs that also maximises the chance of the whole ticket landing. A
-  Poisson-binomial distribution gives P(≥ N, N−1, N−2, N−3 correct).
+- **Jackpot picks.** Every leg gets exactly one selection — `1`, `X` or `2`, never a double chance — normally the
+  outcome with the highest blended probability, with two rules applied as if real money were on the ticket:
+  - **Market check:** a heavy market favourite (≥ 60% implied) is never opposed, because the app has no verified
+    team news, injury or rotation data that would justify an upset;
+  - **Draw catch:** when the sides are within 10 pts, the draw is ≥ 28% and within 3 pts of the top outcome, and the
+    game is low-scoring (≤ 2.6 expected goals, or a market draw price of 30%+ when only odds are known), the pick is
+    `X`. This gives up at most 3 pts of hit rate on that leg in exchange for not defaulting every coin-flip to `1`.
+
+  A Poisson-binomial distribution gives P(≥ N, N−1, N−2, N−3 correct).
+- **Jackpot live odds.** With `THE_ODDS_API_KEY`, the server calls The Odds API v4: `/v4/sports` (free, cached 24 h)
+  for the active soccer competitions, then `/v4/sports/{sport_key}/odds?regions=eu,uk&markets=h2h&oddsFormat=decimal`
+  only for the leagues the jackpot's fixtures are in (top five plus Eredivisie, Primeira Liga, Championship, League
+  One/Two, Segunda División, Belgian First Division, Liga I and more, whenever they are active). Each league call costs
+  2 credits and is cached for 45 minutes (stale copies are served for up to 6 hours if a refresh fails); one analysis
+  fetches at most 6 leagues, teams whose league is unknown are searched for in the lower divisions within that cap,
+  and calls stop while 40 or fewer of the month's credits remain. Every bookmaker's 1X2 is de-vigged (`1/odds`,
+  normalised to 100%) and averaged. Demo mode never calls it.
 - **Jackpot team data.** Each team is looked up, in order:
   1. **football-data.org tables** for PL, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie, Primeira Liga,
      Championship and Brasileirão (overall, home-only and away-only tables; shared-cached for an hour);
@@ -161,10 +175,12 @@ Lineups and injuries are not known in advance, so every projection assumes the p
   fills in over a couple of runs; every answer is cached, so re-running is cheap.
 - **Jackpot probabilities.** Same rating curve as the match model. Home-only / away-only records count for 35% of
   a team's rating once it has played 4+ games at that venue (the fixed home bonus is reduced to match), head-to-head
-  is blended in at up to 15%, and ratings from different leagues are shrunk by 30%. Pasted odds are de-margined and
-  blended 50/50. If only one team is found, it is rated against an average side from its own league; if neither is
-  found and there are no odds, the leg is marked **LOW DATA** with the reason (e.g. no API-Football key, not found,
-  quota) rather than presented as analysis.
+  is blended in at up to 15%, ratings from different leagues are shrunk by 30%, and 30% of the split comes from a
+  Poisson scoreline model on goals scored and conceded (which raises the draw in low-scoring matchups). Market
+  probabilities (your pasted odds first, otherwise the live consensus) are blended 60/40 market/model when 3+
+  bookmakers price the game, 50/50 otherwise. If only one team is found, it is rated against an average side from its
+  own league; if neither is found and there are no odds, the leg is shown as **not priced** (LOW DATA, with the
+  reason) — no generic 45/27/28-style numbers are presented as analysis.
 
 ### Automated settlement and the slip archive
 
@@ -211,6 +227,7 @@ Open http://localhost:3000.
 | `DATABASE_URL` | No | Postgres connection string (Neon recommended) for the track record. |
 | `ADMIN_PASSWORD` | For writes | Password for the admin sign-in at `/login`. Use a long random value. |
 | `JWT_SECRET` | For writes | Signs session cookies. **At least 32 characters**; generate with `openssl rand -base64 48`. Rotating it signs everyone out. |
+| `THE_ODDS_API_KEY` | No | Live 1X2 odds for the Jackpot Analyzer from [The Odds API](https://the-odds-api.com) (`api.the-odds-api.com/v4`). Free plan: 500 credits/month. Server-only. |
 | `API_FOOTBALL_KEY` | No | Live player props from [API-Football](https://www.api-football.com) (`v3.football.api-sports.io`). Free key: https://dashboard.api-football.com/register (100 requests/day). |
 | `API_FOOTBALL_SEASON` | No | Force the season (start year, e.g. `2024`). Defaults to the current season. |
 | `SITE_URL` | Recommended | Public URL, e.g. `https://pitchedge.example.com`, used for canonical links, OpenGraph, `sitemap.xml` and `robots.txt`. Falls back to the request's Host header. |
@@ -292,6 +309,7 @@ in `wrangler.jsonc`: `compatibility_date: 2024-12-30`, the `nodejs_compat`, `glo
    npx wrangler secret put DATABASE_URL          # optional
    npx wrangler secret put FOOTBALL_DATA_API_KEY # optional
    npx wrangler secret put API_FOOTBALL_KEY      # optional: live player props
+   npx wrangler secret put THE_ODDS_API_KEY      # optional: live jackpot 1X2 odds
    ```
    `SITE_URL` is not a secret: add it under `"vars"` in `wrangler.jsonc` or as a plain-text variable in the dashboard.
    You can also add them in the dashboard under **Workers & Pages → pitchedge-ai → Settings → Variables and Secrets**, as type *Secret*.

@@ -6,7 +6,7 @@
  * data-quality score. Pure: the caller resolves team data from football-data.org or
  * API-Football and passes it in.
  */
-import { HOME_ADVANTAGE, formPointsPerGame, probabilitiesFromDelta, teamRating } from "./prediction";
+import { HOME_ADVANTAGE, expectedTeamGoals, formPointsPerGame, probabilitiesFromDelta, teamRating } from "./prediction";
 import type { StandingRow, TeamStrength } from "../types/football";
 
 export type TeamDataProvider = "football-data.org" | "API-Football" | "demo";
@@ -59,6 +59,8 @@ export interface Evidence {
 
 export interface FixtureModel {
   probs: Probs;
+  /** Expected goals per side (from scoring / conceding rates), when both teams have data. */
+  expectedGoals?: { home: number; away: number };
   /** 1–100: statistical edge of the top outcome × quality of the data behind it. */
   confidence: number;
   evidence: Evidence[];
@@ -74,6 +76,12 @@ export const MIN_H2H_GAMES = 3;
 export const MAX_H2H_WEIGHT = 0.15;
 /** Ratings from different league tables aren't directly comparable: shrink the gap. */
 export const CROSS_LEAGUE_SHRINK = 0.7;
+/**
+ * Weight of the goals-based (Poisson) 1X2 in the team model. The rating curve alone has a
+ * near-constant draw rate; the scoreline model raises it for tight, low-scoring games and
+ * lowers it for open ones, which is what draw-catching needs.
+ */
+export const POISSON_WEIGHT = 0.3;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 const fmt2 = (v: number) => v.toFixed(2);
@@ -202,10 +210,43 @@ function buildEvidence(home: TeamProfile, away: TeamProfile, venueUsed: boolean,
   return ev;
 }
 
+/** P(goals = k) for a Poisson mean. */
+function poisson(lambda: number, k: number): number {
+  let p = Math.exp(-lambda);
+  for (let i = 1; i <= k; i++) p *= lambda / i;
+  return p;
+}
+
+/** 1X2 from independent Poisson scorelines (0–10 goals each side), normalised. */
+export function poisson1x2(homeGoals: number, awayGoals: number): Probs {
+  let home = 0;
+  let draw = 0;
+  let away = 0;
+  for (let h = 0; h <= 10; h++) {
+    const ph = poisson(homeGoals, h);
+    for (let a = 0; a <= 10; a++) {
+      const p = ph * poisson(awayGoals, a);
+      if (h > a) home += p;
+      else if (h === a) draw += p;
+      else away += p;
+    }
+  }
+  const sum = home + draw + away;
+  return { home: home / sum, draw: draw / sum, away: away / sum };
+}
+
 /** Full-data model: both teams resolved. */
 export function fixtureModel(home: TeamProfile, away: TeamProfile, h2h?: HeadToHead): FixtureModel {
   const { delta, venueUsed } = ratingGap(home, away);
-  const probs = applyHeadToHead(probabilitiesFromDelta(delta), h2h);
+  const xg = expectedTeamGoals(home.overall, away.overall);
+  const rating = probabilitiesFromDelta(delta);
+  const goals = poisson1x2(xg.home, xg.away);
+  const mixed = {
+    home: (1 - POISSON_WEIGHT) * rating.home + POISSON_WEIGHT * goals.home,
+    draw: (1 - POISSON_WEIGHT) * rating.draw + POISSON_WEIGHT * goals.draw,
+    away: (1 - POISSON_WEIGHT) * rating.away + POISSON_WEIGHT * goals.away,
+  };
+  const probs = applyHeadToHead(mixed, h2h);
 
   let confidence = edgeScore(probs);
   const sample = Math.min(home.overall.played, away.overall.played);
@@ -216,10 +257,21 @@ export function fixtureModel(home: TeamProfile, away: TeamProfile, h2h?: HeadToH
   if (h2h && h2h.played >= MIN_H2H_GAMES) confidence += 2;
   if (home.league !== away.league) confidence *= 0.75;
 
+  const evidence = buildEvidence(home, away, venueUsed, h2h);
+  const total = xg.home + xg.away;
+  if (total <= 2.4) {
+    evidence.push({
+      favours: "draw",
+      text: `Low-scoring profile: about ${total.toFixed(1)} goals expected (${home.name} ${xg.home.toFixed(1)}, ${away.name} ${xg.away.toFixed(1)})`,
+      weight: clamp((2.6 - total) / 1.2, 0.1, 0.8),
+    });
+  }
+
   return {
     probs,
+    expectedGoals: { home: Number(xg.home.toFixed(2)), away: Number(xg.away.toFixed(2)) },
     confidence: Math.round(clamp(confidence, 1, 100)),
-    evidence: buildEvidence(home, away, venueUsed, h2h),
+    evidence,
     dataQuality: "full",
   };
 }
