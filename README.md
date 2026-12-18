@@ -171,7 +171,12 @@ Lineups and injuries are not known in advance, so every projection assumes the p
   Team ids are cached for 30 days, standings for 12 hours, head-to-head for 24 hours and "not found" for 7 days.
   One analysis makes at most 12 API-Football calls, jackpot lookups stop while 30 or fewer requests remain in the
   day (so player props keep working), and the jackpot client spends at most 5 calls a minute
-  (`API_FOOTBALL_MINUTE_BUDGET` raises this on paid plans). On the free plan a long list of new lower-league teams
+  (`API_FOOTBALL_MINUTE_BUDGET` raises this on paid plans). Lookups never trip API-Football's 10 requests/minute
+  free limit: legs with no market price are looked up first and may wait up to 20 s in total for a free slot, legs that
+  live or pasted odds already price only use slots that are free right now, head-to-head only uses spare slots, and
+  anything left is deferred (named in the notes) and fills in from cache on the next run. Team names are matched
+  after removing accents and club affixes (`Balompié`, `CF`, `FC`, `1. FC`, `VfL`, and `United` / `Town` when the
+  rest of the name matches exactly), so "Albacete Balompie" finds "Albacete" and "Colchester United" finds "Colchester". On the free plan a long list of new lower-league teams
   fills in over a couple of runs; every answer is cached, so re-running is cheap.
 - **Jackpot probabilities.** Same rating curve as the match model. Home-only / away-only records count for 35% of
   a team's rating once it has played 4+ games at that venue (the fixed home bonus is reduced to match), head-to-head

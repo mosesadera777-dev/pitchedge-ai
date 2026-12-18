@@ -99,6 +99,11 @@ export const SPORT_KEY_BY_CODE: Record<string, string> = {
   ELC: "soccer_efl_champ",
   BSA: "soccer_brazil_campeonato",
   CL: "soccer_uefa_champs_league",
+  // Lower divisions (football-data.org paid-tier codes, also used as hints).
+  BL2: "soccer_germany_bundesliga2",
+  SD: "soccer_spain_segunda_division",
+  EL1: "soccer_england_league1",
+  EL2: "soccer_england_league2",
 };
 
 const norm = (s: string) =>
@@ -115,11 +120,21 @@ const SPORT_KEY_BY_LEAGUE: Record<string, string> = {
   "england|championship": "soccer_efl_champ",
   "england|league one": "soccer_england_league1",
   "england|league two": "soccer_england_league2",
+  "england|efl league one": "soccer_england_league1",
+  "england|efl league two": "soccer_england_league2",
+  "england|league 1": "soccer_england_league1",
+  "england|league 2": "soccer_england_league2",
+  "england|efl championship": "soccer_efl_champ",
   "spain|la liga": "soccer_spain_la_liga",
   "spain|primera division": "soccer_spain_la_liga",
   "spain|segunda division": "soccer_spain_segunda_division",
+  "spain|la liga 2": "soccer_spain_segunda_division",
+  "spain|laliga 2": "soccer_spain_segunda_division",
+  "spain|laliga2": "soccer_spain_segunda_division",
+  "spain|laliga hypermotion": "soccer_spain_segunda_division",
   "germany|bundesliga": "soccer_germany_bundesliga",
   "germany|2 bundesliga": "soccer_germany_bundesliga2",
+  "germany|bundesliga 2": "soccer_germany_bundesliga2",
   "germany|3 liga": "soccer_germany_liga3",
   "italy|serie a": "soccer_italy_serie_a",
   "italy|serie b": "soccer_italy_serie_b",
@@ -147,19 +162,26 @@ const SPORT_KEY_BY_LEAGUE: Record<string, string> = {
   "argentina|liga profesional argentina": "soccer_argentina_primera_division",
 };
 
-/** Leagues tried (in order) to find fixtures whose league couldn't be identified. */
-export const DISCOVERY_SPORTS = [
-  "soccer_efl_champ",
-  "soccer_england_league1",
-  "soccer_england_league2",
-  "soccer_spain_segunda_division",
-  "soccer_belgium_first_div",
-  "soccer_romania_liga_1",
-  "soccer_portugal_primeira_liga",
-  "soccer_netherlands_eredivisie",
-  "soccer_france_ligue_two",
-  "soccer_italy_serie_b",
-  "soccer_germany_bundesliga2",
+/**
+ * Competitions searched (cache first, then fetched within the per-analysis cap) for fixtures
+ * whose league couldn't be identified or whose expected league didn't list them. Ordered by
+ * how often they appear on jackpot slates; a fixture's country hint moves its country first.
+ */
+export const DISCOVERY_SPORTS: Array<{ key: string; country: string }> = [
+  { key: "soccer_england_league1", country: "England" },
+  { key: "soccer_england_league2", country: "England" },
+  { key: "soccer_germany_bundesliga2", country: "Germany" },
+  { key: "soccer_spain_segunda_division", country: "Spain" },
+  { key: "soccer_efl_champ", country: "England" },
+  { key: "soccer_italy_serie_b", country: "Italy" },
+  { key: "soccer_france_ligue_two", country: "France" },
+  { key: "soccer_belgium_first_div", country: "Belgium" },
+  { key: "soccer_netherlands_eredivisie", country: "Netherlands" },
+  { key: "soccer_portugal_primeira_liga", country: "Portugal" },
+  { key: "soccer_romania_liga_1", country: "Romania" },
+  { key: "soccer_spl", country: "Scotland" },
+  { key: "soccer_turkey_super_league", country: "Turkey" },
+  { key: "soccer_germany_liga3", country: "Germany" },
 ];
 
 /**
@@ -378,7 +400,13 @@ export function createOddsApiClient(deps: OddsApiDeps) {
     return { events: res.value, fetchedAt: res.storedAt, stale: res.state === "stale" };
   }
 
-  return { sports, sportOdds, credits };
+  /** Cached consensus for a competition (fresh or stale), without any upstream call. */
+  async function cachedOdds(sportKey: string): Promise<{ events: MarketConsensus[]; stale: boolean } | null> {
+    const hit = await deps.cache.get<MarketConsensus[]>(`odds:v1:h2h:${sportKey}`);
+    return hit ? { events: hit.value, stale: hit.freshUntil <= Date.now() } : null;
+  }
+
+  return { sports, sportOdds, cachedOdds, credits };
 }
 
 export type OddsApiClient = ReturnType<typeof createOddsApiClient>;

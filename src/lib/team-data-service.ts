@@ -18,7 +18,7 @@ import {
 import type { LayeredCache } from "./edge-cache";
 import type { CompetitionTables } from "./football-data";
 import { venueFromStanding, type HeadToHead, type TeamProfile } from "./jackpot-model";
-import { normalizeTeamName, teamNamesMatch } from "./player-props";
+import { normalizeTeamName, teamCoresMatch, teamNamesMatch } from "./player-props";
 import { strengthFromStanding } from "./prediction";
 import { getSharedCache } from "./shared-cache";
 import type { StandingRow } from "../types/football";
@@ -39,6 +39,12 @@ import type { StandingRow } from "../types/football";
 
 export const JACKPOT_DAILY_RESERVE = 30;
 export const DEFAULT_MAX_CALLS_PER_ANALYSIS = 12;
+/**
+ * Longest an analysis will wait, in total, for API-Football's per-minute window to free a
+ * slot (free plan: 10 requests/min; the jackpot client uses at most 5 of them). Lookups
+ * that would need longer are deferred — never sent to hit the limit.
+ */
+export const DEFAULT_MAX_WAIT_MS = 20_000;
 const TEAM_TTL = 30 * 86_400;
 const TEAM_MISS_TTL = 7 * 86_400;
 const STANDING_TTL = 12 * 3600;
@@ -73,13 +79,23 @@ export interface TeamResolverDeps {
   maxCalls?: number;
   /** Why live lookups are off (e.g. demo mode); used as the gap when `api` is null. */
   offlineReason?: string;
+  /** Total time this analysis may wait for per-minute slots (default DEFAULT_MAX_WAIT_MS). */
+  maxWaitMs?: number;
+  sleep?: (ms: number) => Promise<void>;
+}
+
+export interface ResolveOptions {
+  /** Wait (within the analysis's budget) for a per-minute slot; false = only use a free slot now. */
+  wait?: boolean;
 }
 
 /** Thrown internally when this analysis has spent its upstream budget. */
 class BudgetSpent extends Error {}
+/** Thrown internally when a call would exceed the per-minute limit; the lookup is deferred. */
+class Deferred extends Error {}
 
 const nameScore = (candidate: string, wanted: string) =>
-  normalizeTeamName(candidate) === normalizeTeamName(wanted) ? 2 : teamNamesMatch(candidate, wanted) ? 1 : 0;
+  normalizeTeamName(candidate) === normalizeTeamName(wanted) ? 2 : teamCoresMatch(candidate, wanted) ? 1.5 : teamNamesMatch(candidate, wanted) ? 1 : 0;
 
 /** Best row for a team name across the loaded football-data.org tables. */
 export function findInTables(tables: LoadedTable[], name: string): { table: LoadedTable; row: StandingRow } | null {
@@ -120,6 +136,7 @@ export function profileFromApiStanding(s: TeamSeasonStanding, displayName: strin
 
 function gapFor(err: unknown): string {
   if (err instanceof BudgetSpent) return "lookup budget for this analysis used up — run it again in a minute to fill the rest from cache";
+  if (err instanceof Deferred) return "lookup deferred to stay within API-Football's 10 requests/minute free limit — run it again in a minute to fill it in";
   if (err instanceof ApiFootballError) {
     switch (err.kind) {
       case "config":
@@ -127,7 +144,7 @@ function gapFor(err: unknown): string {
       case "quota":
         return "API-Football daily quota is nearly used up (kept in reserve for other features)";
       case "rate":
-        return "API-Football per-minute limit reached — run the analysis again in a minute";
+        return "lookup deferred to stay within API-Football's 10 requests/minute free limit — run it again in a minute to fill it in";
       case "plan":
         return "the current season isn't included in your API-Football plan (set API_FOOTBALL_SEASON or upgrade)";
       case "auth":
@@ -141,50 +158,72 @@ function gapFor(err: unknown): string {
 
 export function createTeamResolver(deps: TeamResolverDeps) {
   const maxCalls = deps.maxCalls ?? DEFAULT_MAX_CALLS_PER_ANALYSIS;
+  const maxWait = deps.maxWaitMs ?? DEFAULT_MAX_WAIT_MS;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   let calls = 0;
+  let waited = 0;
+  let deferred = 0;
 
-  async function upstream<T>(path: string): Promise<T[]> {
+  async function upstream<T>(path: string, wait: boolean): Promise<T[]> {
     if (!deps.api) throw new ApiFootballError("API_FOOTBALL_KEY is not configured", "config");
     if (calls >= maxCalls) throw new BudgetSpent("budget");
+    // Pace rather than trip the per-minute limit: wait for a slot while the budget allows.
+    const w = deps.api.minuteWaitMs?.() ?? 0;
+    if (w > 0) {
+      if (!wait || waited + w > maxWait) throw new Deferred("per-minute");
+      waited += w;
+      await sleep(w);
+    }
     calls += 1;
-    return deps.api.call<T>(path);
+    try {
+      return await deps.api.call<T>(path);
+    } catch (err) {
+      // Another instance used the shared window (HTTP 429): defer, don't report an error.
+      if (err instanceof ApiFootballError && err.kind === "rate") throw new Deferred("per-minute");
+      throw err;
+    }
   }
 
-  async function findTeamRef(name: string, countryHint?: string | null): Promise<TeamRef | null> {
+  async function findTeamRef(name: string, countryHint: string | null | undefined, wait: boolean): Promise<TeamRef | null> {
     const term = teamSearchTerm(name);
     if (!term) return null;
     const key = `af:team:v1:${normalizeTeamName(term)}`;
     const cached = await deps.cache.get<TeamRef | { none: true }>(key);
     if (cached) return "none" in cached.value ? null : cached.value;
-    const entries = await upstream<RawTeamSearchEntry>(`/teams?search=${encodeURIComponent(term)}`);
+    const entries = await upstream<RawTeamSearchEntry>(`/teams?search=${encodeURIComponent(term)}`, wait);
     const ref = chooseTeam(entries, name, countryHint);
     await deps.cache.set(key, ref ?? { none: true }, ref ? TEAM_TTL : TEAM_MISS_TTL, ref ? TEAM_TTL : TEAM_MISS_TTL);
     return ref;
   }
 
-  async function teamStanding(teamId: number): Promise<TeamSeasonStanding | null> {
+  async function teamStanding(teamId: number, wait: boolean): Promise<TeamSeasonStanding | null> {
     for (const season of [deps.season, deps.altSeason].filter((s): s is number => typeof s === "number")) {
       const res = await deps.cache.getOrLoad(
         `af:standing:v1:${teamId}:${season}`,
         { ttlSeconds: STANDING_TTL, staleSeconds: STANDING_STALE },
-        async () => parseTeamStanding(await upstream<RawLeagueStandings>(`/standings?team=${teamId}&season=${season}`), teamId) ?? { none: true as const }
+        async () => parseTeamStanding(await upstream<RawLeagueStandings>(`/standings?team=${teamId}&season=${season}`, wait), teamId) ?? { none: true as const }
       );
       if (!("none" in res.value)) return res.value;
     }
     return null;
   }
 
-  /** Resolves one team: football-data.org tables first, then API-Football. */
-  async function resolve(name: string, countryHint?: string | null): Promise<LookupResult> {
+  /** football-data.org tables only (no upstream calls). */
+  function fromTables(name: string): ResolvedTeam | null {
     const hit = findInTables(deps.tables, name);
-    if (hit) {
-      return { team: { profile: profileFromTables(hit, name), source: `football-data.org (${hit.table.name})` } };
-    }
+    return hit ? { profile: profileFromTables(hit, name), source: `football-data.org (${hit.table.name})` } : null;
+  }
+
+  /** Resolves one team: football-data.org tables first, then API-Football. */
+  async function resolve(name: string, countryHint?: string | null, opts: ResolveOptions = {}): Promise<LookupResult> {
+    const local = fromTables(name);
+    if (local) return { team: local };
     if (!deps.api && deps.offlineReason) return { team: null, gap: `${name}: ${deps.offlineReason}` };
+    const wait = opts.wait ?? true;
     try {
-      const ref = await findTeamRef(name, countryHint);
+      const ref = await findTeamRef(name, countryHint, wait);
       if (!ref) return { team: null, gap: `"${name}" wasn't found on football-data.org or API-Football — check the spelling` };
-      const standing = await teamStanding(ref.id);
+      const standing = await teamStanding(ref.id, wait);
       if (!standing) return { team: null, gap: `${ref.name} has no current league table on API-Football` };
       return {
         team: {
@@ -194,7 +233,8 @@ export function createTeamResolver(deps: TeamResolverDeps) {
         },
       };
     } catch (err) {
-      if (!(err instanceof BudgetSpent) && !(err instanceof ApiFootballError)) console.error("[jackpot] team lookup failed:", err);
+      if (err instanceof Deferred) deferred += 1;
+      else if (!(err instanceof BudgetSpent) && !(err instanceof ApiFootballError)) console.error("[jackpot] team lookup failed:", err);
       return { team: null, gap: `${name}: ${gapFor(err)}` };
     }
   }
@@ -206,7 +246,7 @@ export function createTeamResolver(deps: TeamResolverDeps) {
       const res = await deps.cache.getOrLoad(
         `af:h2h:v1:${a}-${b}`,
         { ttlSeconds: H2H_TTL, staleSeconds: H2H_STALE },
-        () => upstream<RawFixtureEntry>(`/fixtures/headtohead?h2h=${a}-${b}&last=10`)
+        () => upstream<RawFixtureEntry>(`/fixtures/headtohead?h2h=${a}-${b}&last=10`, false)
       );
       const h2h = parseHeadToHead(res.value, homeId);
       return h2h.played > 0 ? h2h : null;
@@ -215,7 +255,7 @@ export function createTeamResolver(deps: TeamResolverDeps) {
     }
   }
 
-  return { resolve, headToHead, callsUsed: () => calls };
+  return { resolve, fromTables, headToHead, callsUsed: () => calls, deferredLookups: () => deferred, waitedMs: () => waited };
 }
 
 export type TeamResolver = ReturnType<typeof createTeamResolver>;
