@@ -39,6 +39,11 @@ export default function MethodologyPage() {
           picking winners) against the previous model and naive base rates. Results are on the Analytics page.
         </p>
         <p>
+          <strong>Live track record.</strong> Every live prediction is saved before kickoff and graded from the
+          official 90-minute score, so the Analytics page shows how the model has actually done on matches it
+          predicted in advance, compared with a naive home/draw/away split. Postponed and cancelled matches are left out.
+        </p>
+        <p>
           <strong>Rest, Elo and calibration.</strong> Teams on fewer than four days&apos; rest can have their expected
           goals adjusted, and the forecast can be blended with an Elo rating model. Each of these, and an isotonic
           calibration, is switched on only if it lowers log-loss on the most recent 30% of backtest matches when chosen

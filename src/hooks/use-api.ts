@@ -8,6 +8,7 @@ import type { SlipsResponse } from "../lib/slips";
 import type { RecentSlipsResponse } from "../lib/settlement";
 import type { NewsResult } from "../lib/team-news";
 import type { ModelReport } from "../lib/model-service";
+import type { LiveTrackRecord } from "../lib/forecast-log";
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number, readonly body: unknown) {
@@ -72,6 +73,10 @@ export function useTeamNews(matchId: string, enabled: boolean) {
     ...SWR_OPTS,
     refreshInterval: 5 * 60_000,
   });
+}
+
+export function useLiveTrackRecord() {
+  return useSWR<LiveTrackRecord>("/api/model/track-record", fetchJson, { ...SWR_OPTS, refreshInterval: 15 * 60_000 });
 }
 
 export function useStandings(league: string) {

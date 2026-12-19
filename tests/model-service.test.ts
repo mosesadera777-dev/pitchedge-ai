@@ -122,6 +122,8 @@ describe("live predictions use Dixon-Coles", () => {
     const [strong, close, promoted] = res.matches;
 
     expect(strong.model).toBe("dixon-coles");
+    expect(strong.features).toMatchObject({ eloWeight: 0, restAdjusted: false, calibrated: false });
+    expect(strong.features!.probs.home).toBeCloseTo(strong.homeProbability / 100, 1);
     expect(strong.homeProbability).toBeGreaterThan(strong.awayProbability + 30);
     expect(strong.homeProbability + strong.drawProbability + strong.awayProbability).toBe(100);
     expect(strong.scoreline?.topScores).toHaveLength(3);

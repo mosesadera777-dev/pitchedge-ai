@@ -55,3 +55,37 @@ CREATE INDEX IF NOT EXISTS slip_snapshots_generated_at_idx
   ON slip_snapshots (generated_at DESC);
 CREATE INDEX IF NOT EXISTS slip_snapshots_pending_idx
   ON slip_snapshots (last_checked_at) WHERE status = 'PENDING';
+
+-- Added in v0.12: forward-test log of live match forecasts (one row per fixture).
+-- p_* hold the latest forecast made before kickoff; first_p_* the first one logged.
+-- Graded from the official 90-minute score; outcome 'void' for cancelled/abandoned fixtures.
+CREATE TABLE IF NOT EXISTS forecast_log (
+  match_id        TEXT        PRIMARY KEY,
+  kickoff         TIMESTAMPTZ NOT NULL,
+  home            TEXT        NOT NULL,
+  away            TEXT        NOT NULL,
+  league_code     TEXT        NOT NULL,
+  league          TEXT        NOT NULL,
+  model           TEXT        NOT NULL,
+  model_version   TEXT        NOT NULL,
+  p_home          DOUBLE PRECISION NOT NULL,
+  p_draw          DOUBLE PRECISION NOT NULL,
+  p_away          DOUBLE PRECISION NOT NULL,
+  first_p_home    DOUBLE PRECISION NOT NULL,
+  first_p_draw    DOUBLE PRECISION NOT NULL,
+  first_p_away    DOUBLE PRECISION NOT NULL,
+  pick            TEXT        NOT NULL,
+  confidence      INTEGER     NOT NULL,
+  context         JSONB       NOT NULL DEFAULT '{}'::jsonb,
+  logged_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
+  updated_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+  home_goals      INTEGER,
+  away_goals      INTEGER,
+  outcome         TEXT CHECK (outcome IN ('home', 'draw', 'away', 'void')),
+  graded_at       TIMESTAMPTZ,
+  last_checked_at TIMESTAMPTZ
+);
+
+CREATE INDEX IF NOT EXISTS forecast_log_pending_idx
+  ON forecast_log (kickoff) WHERE outcome IS NULL;
+CREATE INDEX IF NOT EXISTS forecast_log_kickoff_idx ON forecast_log (kickoff DESC);
