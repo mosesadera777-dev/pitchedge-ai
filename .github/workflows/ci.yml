@@ -14,8 +14,8 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
@@ -58,32 +58,46 @@ jobs:
             echo "ready=true" >> "$GITHUB_OUTPUT"
           fi
       - if: steps.creds.outputs.ready == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
       - if: steps.creds.outputs.ready == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
       - if: steps.creds.outputs.ready == 'true'
         run: npm ci
       - name: Build and deploy to Cloudflare Workers
+        id: deploy
         if: steps.creds.outputs.ready == 'true'
-        run: npm run deploy:cf
+        run: |
+          set -o pipefail
+          npm run deploy:cf 2>&1 | tee deploy.log
+          url=$(grep -oE 'https://[A-Za-z0-9.-]+\.workers\.dev' deploy.log | tail -n 1 || true)
+          echo "url=$url" >> "$GITHUB_OUTPUT"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WRANGLER_SEND_METRICS: "false"
+      # Checks the live site after every deploy: SITE_URL (repository variable or secret) if set,
+      # otherwise the *.workers.dev URL wrangler printed.
       - name: Smoke test /api/health
-        if: steps.creds.outputs.ready == 'true' && vars.SITE_URL != ''
+        if: steps.creds.outputs.ready == 'true'
         env:
-          SITE_URL: ${{ vars.SITE_URL }}
+          SITE_URL: ${{ vars.SITE_URL || secrets.SITE_URL }}
+          WORKERS_URL: ${{ steps.deploy.outputs.url }}
         run: |
+          base="${SITE_URL:-$WORKERS_URL}"
+          base="${base%/}"
+          if [ -z "$base" ]; then
+            echo "::warning::No SITE_URL and no workers.dev URL in the deploy output; skipping the health check."
+            exit 0
+          fi
           for i in 1 2 3 4 5; do
-            if curl -fsS --max-time 15 "${SITE_URL%/}/api/health" > /dev/null; then
-              echo "Deployed: ${SITE_URL%/}/api/health is healthy"
+            if curl -fsS --max-time 15 "$base/api/health" > /dev/null; then
+              echo "Deployed: $base/api/health is healthy"
               exit 0
             fi
             sleep $((i * 5))
           done
-          echo "::error::${SITE_URL%/}/api/health did not respond after deploy"
+          echo "::error::$base/api/health did not respond after deploy"
           exit 1
