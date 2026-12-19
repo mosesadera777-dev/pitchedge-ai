@@ -386,8 +386,9 @@ in `wrangler.jsonc`: `compatibility_date: 2024-12-30`, the `nodejs_compat`, `glo
      **Edit Cloudflare Workers** template, limited to your account;
    - `CLOUDFLARE_ACCOUNT_ID`: shown on the Workers & Pages overview page.
 
-   Optionally add a repository **variable** (not secret) `SITE_URL` (e.g. `https://pitchedge.example.com`): the job
-   then links the deployment and checks that `/api/health` responds afterwards. Until the two secrets exist, the job
+   After each deploy the job checks that `/api/health` responds, at `SITE_URL` (a repository variable or secret, e.g.
+   your custom domain) if set, otherwise at the `*.workers.dev` URL wrangler prints. A `SITE_URL` *variable* also links
+   the deployment on GitHub. Until the two secrets exist, the job
    is skipped with a warning and CI stays green. The runtime secrets from step 2 stay on the Worker and never pass
    through GitHub. Deploys run one at a time in the `production` environment, where you can add required reviewers
    if you want to approve each release.
