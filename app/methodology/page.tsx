@@ -19,7 +19,7 @@ export default function MethodologyPage() {
       <LegalSection title="Data sources">
         <ul>
           <li><strong>football-data.org</strong> — fixtures, results, referees and league tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1. Fixtures refresh roughly every 15 minutes and tables hourly.</li>
-          <li><strong>API-Football</strong> (optional) — season-to-date player statistics (minutes, starts, goals, assists, shots on target, cards). Refreshed at most every 12 hours to stay within the provider&apos;s daily quota.</li>
+          <li><strong>API-Football</strong> (optional) — season-to-date player statistics (minutes, starts, goals, assists, shots on target, cards), refreshed at most every 12 hours, plus injuries and confirmed lineups for matches in the next three days, all cached to stay within the provider&apos;s daily quota.</li>
           <li>When a provider is not configured or unavailable, the site switches to a clearly labelled <strong>demo dataset</strong> so every page keeps working.</li>
         </ul>
       </LegalSection>
@@ -43,6 +43,12 @@ export default function MethodologyPage() {
           goals adjusted, and the forecast can be blended with an Elo rating model. Each of these, and an isotonic
           calibration, is switched on only if it lowers log-loss on the most recent 30% of backtest matches when chosen
           on the earlier 70%. What is currently in use is shown on the Analytics page.
+        </p>
+        <p>
+          <strong>Team news.</strong> From three days before kickoff, the match view and Jackpot Analyzer list
+          injuries and suspensions from API-Football and, about 30 minutes before kickoff, the confirmed lineups. This
+          is shown for context only; the probabilities don&apos;t adjust for absences, because we don&apos;t have the
+          player-level history needed to measure how much each absence is worth.
         </p>
         <p>
           <strong>Odds movement.</strong> In the Jackpot Analyzer, when the live bookmaker consensus has moved by five

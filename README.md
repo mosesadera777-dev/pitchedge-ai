@@ -18,11 +18,11 @@ the model's real hit rate is always visible.
 | Area | What it does |
 | --- | --- |
 | **Fixtures dashboard** | Upcoming 7-day fixtures grouped by local day, with search, league, date and signal-tier filters. |
-| **Prediction breakdown** | Probability split, model pick, confidence, expected goals, fair odds, key factors, form and season trends side by side. |
+| **Prediction breakdown** | Probability split, model pick, confidence, expected goals, fair odds, key factors, form and season trends side by side. Within 3 days of kickoff, a **Team news** panel lists injuries and suspensions (with season goals/assists for leaderboard players) and, about 30 minutes before kickoff, the confirmed starting XIs (API-Football). |
 | **+EV edge calculator** | On every fixture card and in the match drawer, **Compare Bookmaker Odds (+EV Edge)**: pick an outcome (model pick, home, draw or away), type decimal odds such as `2.15`, and instantly see the bookmaker's implied probability, PitchEdge AI's calibrated probability, the edge in points and a **+EV / −EV** badge (plus fair odds and a quarter-Kelly stake in the drawer). Runs entirely in the browser — no API calls. |
 | **Player props** | Anytime goalscorer, 1+ shot on target, assist and card probabilities with expected minutes and season form for every upcoming fixture — live from API-Football when `API_FOOTBALL_KEY` is set. |
 | **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. With a database, every live slip is **archived and auto-graded** — a public **Recent Graded Slips** section shows past slips with hit counts (e.g. `4/5 legs hit`), final scores and per-leg results. |
-| **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. With `THE_ODDS_API_KEY` set, **live 1X2 bookmaker odds** from The Odds API (top leagues and lower divisions) are de-vigged and blended in, and each leg shows its live market odds. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |
+| **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. With `THE_ODDS_API_KEY` set, **live 1X2 bookmaker odds** from The Odds API (top leagues and lower divisions) are de-vigged and blended in, and each leg shows its live market odds. Legs kicking off within 3 days get a team-news line (injuries; lineups near kickoff) with **KEY ABSENCE** / **LINEUPS IN** chips, and moved prices get a **MOVED** chip. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
 | **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles. |
 | **Track record** | Save picks to Postgres, settle them **automatically from official football-data.org full-time scores** (admin **Auto-Settle Finished Matches** button) or manually as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
@@ -206,6 +206,17 @@ Lineups and injuries are not known in advance, so every projection assumes the p
   **MOVED** chip and a "Market move" reason (possible team news). It is information only and never changes
   probabilities or the pick, because we have no labelled history showing it improves them. Movement is measured
   from when PitchEdge first saw the match, not the bookmakers' true opening price.
+- **Team news (match drawer and jackpot).** API-Football fixture ids come from one `/fixtures?date=` call per UTC
+  day (cached 6 h and shared by every match and visitor), then `/injuries?fixture=` (cached 3 h). Lineups
+  (`/fixtures/lineups?fixture=`) are only requested from 75 minutes before kickoff and are cached 10 minutes until
+  both XIs appear, then 6 hours. Matches are found by fuzzy team names in home/away order and kickoff within 6 hours.
+  One match-drawer request makes at most 3 calls and one jackpot analysis at most 4 (soonest kickoffs first). News
+  never waits for the per-minute window: without a free slot it is deferred and fills in from cache later. It uses
+  the jackpot client (stops at 30 requests left in the day), and after a plan, auth or upstream failure it pauses
+  (6 h / 1 h / 15 min) instead of retrying on every visit. Season goals/assists come from leaderboards already
+  cached by player props, so tagging a **key absence** (ruled out with 3+ goals or assists) costs nothing.
+  Team news is shown for context and **never changes probabilities or picks**: there is no labelled history to
+  show how much a given absence is worth, and bookmaker prices usually reflect confirmed news already.
 - **Jackpot team data.** Each team is looked up, in order:
   1. **football-data.org tables** for PL, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie, Primeira Liga,
      Championship and Brasileirão (overall, home-only and away-only tables; shared-cached for an hour);
@@ -276,7 +287,7 @@ Open http://localhost:3000.
 | `ADMIN_PASSWORD` | For writes | Password for the admin sign-in at `/login`. Use a long random value. |
 | `JWT_SECRET` | For writes | Signs session cookies. **At least 32 characters**; generate with `openssl rand -base64 48`. Rotating it signs everyone out. |
 | `THE_ODDS_API_KEY` | No | Live 1X2 odds for the Jackpot Analyzer from [The Odds API](https://the-odds-api.com) (`api.the-odds-api.com/v4`). Free plan: 500 credits/month. Server-only. |
-| `API_FOOTBALL_KEY` | No | Live player props from [API-Football](https://www.api-football.com) (`v3.football.api-sports.io`). Free key: https://dashboard.api-football.com/register (100 requests/day). |
+| `API_FOOTBALL_KEY` | No | Live player props, jackpot lookups for lower leagues and team news (injuries, lineups) from [API-Football](https://www.api-football.com) (`v3.football.api-sports.io`). Free key: https://dashboard.api-football.com/register (100 requests/day). |
 | `API_FOOTBALL_SEASON` | No | Force the season (start year, e.g. `2024`). Defaults to the current season. |
 | `SITE_URL` | Recommended | Public URL, e.g. `https://pitchedge.example.com`, used for canonical links, OpenGraph, `sitemap.xml` and `robots.txt`. Falls back to the request's Host header. |
 | `CONTACT_EMAIL` | No | Contact address shown on the Privacy Policy and Terms pages. |
@@ -426,7 +437,8 @@ makes it useful as a health check.
 | `POST /api/auth/login` | `{ password }` → sets the session cookie. `401` wrong password, `429` rate-limited. |
 | `POST /api/auth/logout` | Clears the session cookie. |
 | `GET /api/auth/session` | `{ authenticated, authConfigured }` |
-| `GET /api/model/accuracy` | Walk-forward backtest per league: `{ source, leagues[{ code, name, summary: { n, model, baseline, baseRate } }], pooled, calibration, reliability[], pending[] }`, where each score is `{ n, logLoss, brier, accuracy }`. Public, rate-limited. |
+| `GET /api/model/accuracy` | Walk-forward backtest per league: `{ source, leagues[{ code, name, summary: { n, model, modelRest, elo, baseline, baseRate } }], pooled, decision: { rest, elo, calibration }, reliability[], pending[] }`, where each score is `{ n, logLoss, brier, accuracy }`. Public, rate-limited. |
+| `GET /api/matches/news?id=fd-<id>` | Team news for a fixture on the match list: `{ status: "ok", news: { fixtureId, league, home, away, lineupsConfirmed, checkedAt } }` where each side is `{ team, absences[{ name, status: "out" \| "doubtful", reason, goals?, assists? }], lineup: { formation, coach, startXI[] } \| null }`, or `{ status: "unavailable", reason }`. Public, rate-limited, CDN-cached 5–30 min. |
 | `GET /api/health` | Service configuration and model version. |
 
 🔒 = admin session required. Write requests must be same-origin, `application/json`, and within the size limits.
@@ -441,11 +453,12 @@ Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong co
   draw no bet, half/whole-line totals and BTTS wording. Asian quarter lines, correct scores and demo picks are
   settled manually.
 - **Player props** use season-level leaderboards (about 20 players per board per league), so squad players outside
-  the leaders aren't projected. They also don't know lineups or injuries.
-- The match model uses goals only (no shot-level xG, injuries or lineups) and is fitted per domestic league; cup and
-  European games only count towards rest days when they fall in the 7-day fixture window. Roadmap: injuries and
-  lineups for featured fixtures within the API-Football quota (phase 3); shot-level xG and a gradient-boosted
-  layer only with a paid data feed and enough labelled history.
+  the leaders aren't projected. They don't use lineups or injuries yet (team news is shown alongside the match).
+- The match model uses goals only (no shot-level xG) and is fitted per domestic league; cup and European games only
+  count towards rest days when they fall in the 7-day fixture window. Injuries and lineups are shown but not modelled:
+  turning them into probability changes needs player-level ratings and labelled history. Team news depends on
+  API-Football covering the competition and on your plan including the current season. Roadmap: shot-level xG,
+  injury-adjusted strengths and a gradient-boosted layer only with a paid data feed and enough labelled history.
 
 ## License
 

@@ -148,6 +148,20 @@ function LegCard({ leg }: { leg: JackpotLeg }) {
             {leg.marketSource === "live" && leg.bookmakers ? <span className="text-slate-500"> ({leg.bookmakers} books)</span> : null}
           </span>
         )}
+        {leg.news &&
+          [leg.news.home, leg.news.away].some((s) => s.absences.some((a) => a.status === "out" && ((a.goals ?? 0) >= 3 || (a.assists ?? 0) >= 3))) && (
+            <span
+              className="rounded bg-rose-500/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-rose-300 ring-1 ring-inset ring-rose-500/30"
+              title="A player with 3+ league goals or assists is ruled out (API-Football). Shown for information; it does not change the pick."
+            >
+              KEY ABSENCE
+            </span>
+          )}
+        {leg.news?.lineupsConfirmed && (
+          <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-emerald-300 ring-1 ring-inset ring-emerald-500/30">
+            LINEUPS IN
+          </span>
+        )}
         {leg.marketMove?.flagged && (
           <span
             className="rounded bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-sky-300 ring-1 ring-inset ring-sky-500/30"

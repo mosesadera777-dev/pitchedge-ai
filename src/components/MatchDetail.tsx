@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Minus, TrendingUp, X } from "lucide-react";
-import { usePlayers } from "../hooks/use-api";
+import { usePlayers, useTeamNews } from "../hooks/use-api";
+import type { SideNews } from "../lib/team-news";
 import { CATEGORY_META } from "../lib/categories";
 import { formatKickoff } from "../lib/format";
 import type { FootballMatch, KeyFactor, TeamStrength } from "../types/football";
@@ -44,6 +45,62 @@ function MatchPlayerProps({ match }: { match: FootballMatch }) {
       </div>
       {data?.source !== "live" && (
         <p className="text-[11px] text-slate-500">Demo squads — synthetic role players, not real names.</p>
+      )}
+    </Section>
+  );
+}
+
+const NEWS_HORIZON_MS = 3 * 86_400_000;
+
+function NewsSide({ side }: { side: SideNews }) {
+  return (
+    <div className="space-y-1.5 rounded-lg bg-slate-950/60 px-3 py-2.5">
+      <div className="text-xs font-semibold text-slate-200">{side.team}</div>
+      {side.absences.length === 0 ? (
+        <p className="text-[11px] text-slate-500">No injuries or suspensions listed.</p>
+      ) : (
+        <ul className="space-y-0.5 text-[11px] text-slate-300">
+          {side.absences.map((a) => (
+            <li key={`${a.playerId ?? a.name}`}>
+              <span className={a.status === "out" ? "text-rose-300" : "text-amber-300"}>{a.status === "out" ? "Out" : "Doubtful"}</span> · {a.name}
+              {a.goals || a.assists ? <span className="text-slate-500"> ({a.goals ?? 0}G {a.assists ?? 0}A)</span> : null}
+              <span className="text-slate-500"> — {a.reason}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {side.lineup && (
+        <p className="text-[11px] leading-relaxed text-slate-400">
+          <span className="text-emerald-300">Confirmed XI</span>
+          {side.lineup.formation ? ` (${side.lineup.formation})` : ""}: {side.lineup.startXI.map((p) => p.name).join(", ")}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function TeamNewsSection({ match }: { match: FootballMatch }) {
+  const [openedAt] = useState(() => Date.now());
+  const enabled = match.id.startsWith("fd-") && match.status !== "finished" && Date.parse(match.kickoff) - openedAt <= NEWS_HORIZON_MS;
+  const { data, isLoading } = useTeamNews(match.id, enabled);
+  if (!enabled) return null;
+  return (
+    <Section title="Team news">
+      {isLoading && !data ? (
+        <p className="text-[11px] text-slate-500">Checking injuries and lineups…</p>
+      ) : !data || data.status !== "ok" ? (
+        <p className="text-[11px] text-slate-500">Team news unavailable{data?.status === "unavailable" ? `: ${data.reason}` : ""}.</p>
+      ) : (
+        <>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <NewsSide side={data.news.home} />
+            <NewsSide side={data.news.away} />
+          </div>
+          <p className="text-[11px] text-slate-500">
+            From API-Football{data.news.lineupsConfirmed ? "" : "; lineups appear about 30 minutes before kickoff"}. Shown for context — the
+            probabilities above don&apos;t adjust for absences.
+          </p>
+        </>
       )}
     </Section>
   );
@@ -255,6 +312,8 @@ export default function MatchDetail({ match, onClose }: { match: FootballMatch; 
               </ul>
             </Section>
           )}
+
+          <TeamNewsSection match={match} />
 
           <Section title="Key factors">
             <ul className="space-y-1.5">
