@@ -16,6 +16,8 @@ import { LEAGUES, TABLE_COMPETITIONS } from "./leagues";
 import { getOddsApiClient, loadLiveOdds, type LeagueHint, type LiveOddsMatch } from "./live-odds-service";
 import type { OddsApiClient } from "./odds-api";
 import { getMatches } from "./matches-service";
+import type { TeamNewsLoader } from "./team-news";
+import { JACKPOT_NEWS_MAX_CALLS, NEWS_HORIZON_MS, newsLoader } from "./team-news-service";
 import { teamNamesMatch } from "./player-props";
 import { getSharedCache } from "./shared-cache";
 import { utcDateKey } from "./slips";
@@ -103,6 +105,8 @@ export interface AnalyzeDeps {
   resolver?: TeamResolver;
   /** The Odds API client; null disables live odds (default: from THE_ODDS_API_KEY in live mode). */
   odds?: OddsApiClient | null;
+  /** Team-news loader; null disables it (default: API-Football in live mode). */
+  news?: TeamNewsLoader | null;
   now?: () => Date;
 }
 
@@ -303,6 +307,25 @@ export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}
     return { ...base, probs: UNPRICED, source: "none", confidence: 1 };
   });
 
+  // Pass 5: team news (injuries; lineups near kickoff) for legs kicking off within 3 days,
+  // soonest first, within a small call cap that never waits for the per-minute window.
+  // Information only: it is shown with the pick but never changes probabilities.
+  const news = deps.news !== undefined ? deps.news : live ? newsLoader(JACKPOT_NEWS_MAX_CALLS, now) : null;
+  let newsChecked = 0;
+  if (news) {
+    const soon = legs
+      .map((l, i) => ({ i, t: l.kickoff ? Date.parse(l.kickoff) : NaN }))
+      .filter(({ t }) => Number.isFinite(t) && t - now.getTime() <= NEWS_HORIZON_MS && t > now.getTime() - 2 * 3600_000)
+      .sort((a, b) => a.t - b.t);
+    for (const { i } of soon) {
+      const r = await news.forMatch(legs[i].home, legs[i].away, legs[i].kickoff!);
+      if (r.status === "ok") {
+        legs[i] = { ...legs[i], news: r.news };
+        newsChecked += 1;
+      }
+    }
+  }
+
   const notes: string[] = [];
   const count = (s: ProbabilitySource) => legs.filter((l) => l.source === s).length;
   const full = count("model") + count("blend");
@@ -330,6 +353,12 @@ export async function analyzeRequest(req: AnalyzeRequest, deps: AnalyzeDeps = {}
   if (liveOdds?.failures.length) notes.push(`Live odds gaps: ${liveOdds.failures.slice(0, 3).join("; ")}.`);
   if (count("none") > 0) {
     notes.push(`${count("none")} leg${count("none") === 1 ? " is" : "s are"} not priced (no team data or odds found). Add 1X2 odds after the team names (e.g. "Home vs Away 2.10 3.30 3.40") to price ${count("none") === 1 ? "it" : "them"}.`);
+  }
+  if (newsChecked) {
+    notes.push(`Team news (API-Football injuries${legs.some((l) => l.news?.lineupsConfirmed) ? " and lineups" : ""}) checked for ${newsChecked} leg${newsChecked === 1 ? "" : "s"} kicking off within 3 days; it is shown for context and doesn't change the picks.`);
+  }
+  if (news && (news.deferred?.() ?? 0) > 0) {
+    notes.push("Some team news was skipped to stay within API-Football's per-minute limit; run the analysis again in a minute to add it from cache.");
   }
   if (matches.source !== "live") notes.push("Demo mode: teams are matched against the demo tables only; no live lookups are made.");
 

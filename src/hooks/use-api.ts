@@ -6,6 +6,7 @@ import type { MatchesResponse, PlayersResponse, SavedPrediction, StandingsRespon
 import type { TrackRecord } from "../lib/track-record";
 import type { SlipsResponse } from "../lib/slips";
 import type { RecentSlipsResponse } from "../lib/settlement";
+import type { NewsResult } from "../lib/team-news";
 import type { ModelReport } from "../lib/model-service";
 
 export class ApiError extends Error {
@@ -63,6 +64,14 @@ export function useSlipArchive(enabled = true) {
 /** Walk-forward backtest of the scoreline model (live data only). */
 export function useModelAccuracy() {
   return useSWR<ModelReport>("/api/model/accuracy", fetchJson, { ...SWR_OPTS, refreshInterval: 30 * 60_000 });
+}
+
+/** Team news for a live fixture; pass enabled=false to skip (demo, finished or far-off matches). */
+export function useTeamNews(matchId: string, enabled: boolean) {
+  return useSWR<NewsResult>(enabled ? `/api/matches/news?id=${encodeURIComponent(matchId)}` : null, fetchJson, {
+    ...SWR_OPTS,
+    refreshInterval: 5 * 60_000,
+  });
 }
 
 export function useStandings(league: string) {

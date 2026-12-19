@@ -18,6 +18,7 @@
  */
 import type { Evidence } from "./jackpot-model";
 import type { MarketMove } from "./odds-movement";
+import { newsLine, type TeamNews } from "./team-news";
 
 export type Outcome = "1" | "X" | "2";
 export type JackpotBadge = "ANCHOR" | "DRAW WATCH" | "UPSET ALERT" | "LOW DATA";
@@ -53,6 +54,8 @@ export interface JackpotLegInput {
   bookmakers?: number;
   /** Live consensus change since we first saw this event (display only). */
   marketMove?: MarketMove;
+  /** Injuries/lineups from API-Football (display only). */
+  news?: TeamNews;
   /** Model expected goals, when both teams have data. */
   expectedGoals?: { home: number; away: number };
   /** Model evidence used to explain the pick. */
@@ -292,7 +295,7 @@ export function analyzeJackpot(inputs: JackpotLegInput[]): JackpotAnalysis {
       pickProbability: probOf(l.probs, pick),
       uncertainty: uncertainty(l.probs),
       badges: classifyLeg(l, pick),
-      reasons: [...pickReasons(l, pick, rule), ...moveReason(l)],
+      reasons: [...pickReasons(l, pick, rule), ...moveReason(l), ...(l.news ? [newsLine(l.news)].filter((x): x is string => Boolean(x)) : [])],
     };
   });
 
