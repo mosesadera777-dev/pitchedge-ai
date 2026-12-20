@@ -40,7 +40,7 @@ export async function POST(request: Request) {
     if (err instanceof NotifyRunError) {
       const name = cause instanceof Error ? cause.name : "unknown error";
       const kind = err.dbCode ? `database error ${err.dbCode}` : err.transport ? `${name}: ${err.transport}` : name;
-      return jsonError(500, `Notification run failed while ${err.stage} (${kind}).`);
+      return jsonError(500, `Notification run failed while ${err.stage} (${kind}) after ${err.subrequests ?? "an unknown number of subrequests"}.`);
     }
     return jsonError(500, "Notification run failed.");
   }

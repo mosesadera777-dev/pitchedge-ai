@@ -18,6 +18,7 @@ import { MAX_POSTS_PER_RUN, NotifyRunError, runTelegramNotifications } from "@/s
 import { resetRateLimits } from "@/src/lib/rate-limit";
 import { buildEnvelope, parseDsn, resetSentryDedupe, scrub, sendToSentry } from "@/src/lib/sentry";
 import type { Sql } from "@/src/lib/settlement-service";
+import { metered } from "@/src/lib/subrequest-meter";
 import { webAnalyticsToken } from "@/src/lib/site";
 import { buildDailySlip, buildWeeklySlip } from "@/src/lib/slips";
 import { parseDayFixtures } from "@/src/lib/team-news";
@@ -328,6 +329,9 @@ function fakeSql(graded: Record<string, unknown>[] = []) {
       sent.add(key);
       return [{ key }];
     }
+    if (q.includes("SELECT key FROM notifications")) {
+      return (values[0] as string[]).filter((k) => sent.has(k)).map((key) => ({ key }));
+    }
     if (q.includes("DELETE FROM notifications")) {
       sent.delete(String(values[0]));
       return [];
@@ -346,7 +350,18 @@ const gradedRow = {
   leg_results: daily.legs.map((_, i) => ({ result: i === 0 ? "LOST" : "WON", finalScore: { home: 2, away: i } })),
   generated_at: "2026-12-19T06:00:00Z",
   graded_at: "2026-12-19T23:00:00Z",
+  status: "LOST",
 };
+const currentRow = (slip: typeof daily, id: number) => ({
+  id,
+  kind: slip.kind,
+  period_key: slip.key,
+  slip,
+  leg_results: [],
+  generated_at: slip.generatedAt,
+  graded_at: null,
+  status: "PENDING",
+});
 
 describe("Telegram posts", () => {
   it("only accepts well-formed bot tokens and chat ids", () => {
@@ -398,7 +413,7 @@ describe("Telegram posts", () => {
   });
 
   it("posts each slip and result once, and retries a failed post next run", async () => {
-    const { sql, sent, log } = fakeSql([gradedRow]);
+    const { sql, sent, log } = fakeSql([gradedRow, currentRow(daily, 8), currentRow(weekly, 9)]);
     const posted: string[] = [];
     let fail = true;
     const fetchImpl = (async (_url: string, init: RequestInit) => {
@@ -413,8 +428,6 @@ describe("Telegram posts", () => {
       siteUrl: "https://pitchedge.test",
       now: NOW,
       fetchImpl,
-      grade: async () => ({ checked: 0, graded: 0 }),
-      loadSlips: async () => ({ source: "live" as const, generatedAt: NOW.toISOString(), daily, weekly }),
     };
     const first = await runTelegramNotifications(deps);
     expect(first.failed).toEqual(["result:daily:2026-12-19"]);
@@ -429,9 +442,12 @@ describe("Telegram posts", () => {
     const third = await runTelegramNotifications(deps);
     expect(third.posted).toEqual([]);
     expect(posted).toHaveLength(3);
+    // Each run: one read of the archive; no grading or slip building.
+    expect(log.filter((q) => q.startsWith("SELECT id, kind"))).toHaveLength(3); // 3 runs
+    expect(log.some((q) => q.startsWith("UPDATE"))).toBe(false);
   });
 
-  it("skips demo slips and caps posts per run", async () => {
+  it("caps posts per run and notes a slip that is not archived yet", async () => {
     const { sql } = fakeSql(Array.from({ length: 6 }, (_, i) => ({ ...gradedRow, id: i, period_key: `2026-12-1${i}` })));
     const summary = await runTelegramNotifications({
       sql,
@@ -439,11 +455,9 @@ describe("Telegram posts", () => {
       siteUrl: "https://pitchedge.test",
       now: NOW,
       fetchImpl: (async () => Response.json({ ok: true })) as unknown as typeof fetch,
-      grade: async () => ({ checked: 0, graded: 0 }),
-      loadSlips: async () => ({ source: "demo" as const, generatedAt: NOW.toISOString(), daily, weekly }),
     });
     expect(summary.posted).toHaveLength(MAX_POSTS_PER_RUN);
-    expect(summary.skipped).toContain("slips (not live data)");
+    expect(summary.skipped).toContain("daily slip (not archived yet)");
   });
 
   it("names the failing step and database code, never the message", async () => {
@@ -457,10 +471,10 @@ describe("Telegram posts", () => {
       telegram: { token: TG_TOKEN, chatId: "@pitchedge_tips" },
       siteUrl: "https://pitchedge.test",
       now: NOW,
-      grade: async () => ({ checked: 0, graded: 0 }),
     }).catch((e) => e);
     expect(err).toBeInstanceOf(NotifyRunError);
-    expect(err.stage).toBe("reading graded slips");
+    expect(err.stage).toBe("reading archived slips");
+    expect(err.subrequests).toBe("0 subrequests");
     expect(err.dbCode).toBe("42501");
     expect(err.message).not.toContain("secret_stuff");
     expect(new NotifyRunError("x", new Error('Server error (HTTP status 507): {"msg":"secret"}')).transport).toBe("HTTP 507");
@@ -472,6 +486,19 @@ describe("Telegram posts", () => {
     expect(t).toMatch(/^connection failed \(TypeError: Network connection lost to \[host\]/);
     expect(t).not.toMatch(/hunter2|neon\.tech|https/);
     expect(new NotifyRunError("x", new Error("syntax error at or near")).transport).toBeUndefined();
+  });
+
+  it("counts subrequests by category, without URLs", async () => {
+    vi.stubGlobal("fetch", async () => new Response("ok"));
+    const text = await metered(async (m) => {
+      await fetch("https://ep-cool-1.eu-central-1.aws.neon.tech/sql", { method: "POST" });
+      await fetch("https://ep-cool-1.eu-central-1.aws.neon.tech/sql", { method: "POST" });
+      await fetch(`https://api.telegram.org/bot${TG_TOKEN}/sendMessage`);
+      await fetch("https://example.org/x");
+      return m.describe();
+    });
+    expect(text).toBe("4 subrequests: database 2, other 1, telegram 1");
+    await fetch("https://example.org/outside"); // not inside a metered run: not counted
   });
 
   it("recognises a missing table with or without a Postgres code", () => {

@@ -1,8 +1,9 @@
 import "server-only";
 import { getDb, isDatabaseConfigured } from "./db";
-import type { ArchivedSlip } from "./settlement";
-import { gradeArchivedSlips, toArchivedSlip, type Sql } from "./settlement-service";
-import { getSlips } from "./slips-service";
+import type { Slip } from "./slips";
+import { toArchivedSlip, type Sql } from "./settlement-service";
+import { isoWeekKey, utcDateKey } from "./slips";
+import { metered } from "./subrequest-meter";
 import { TelegramError, getTelegramConfig, sendTelegram, slipMessage, slipResultMessage, type TelegramConfig } from "./telegram";
 
 /** Graded slips older than this are never announced (e.g. on first setup). */
@@ -16,15 +17,15 @@ export interface NotifyDeps {
   siteUrl: string;
   now?: Date;
   fetchImpl?: typeof fetch;
-  loadSlips?: typeof getSlips;
-  grade?: typeof gradeArchivedSlips;
 }
 
 /** A failed run, tagged with the step it failed in (for a diagnosable but value-free error). */
 export class NotifyRunError extends Error {
   constructor(
     readonly stage: string,
-    readonly cause: unknown
+    readonly cause: unknown,
+    /** Outgoing requests made before the failure, by category (no URLs). */
+    readonly subrequests?: string
   ) {
     super(`Notification run failed while ${stage}`);
   }
@@ -67,18 +68,20 @@ export interface NotifySummary {
 
 /**
  * Posts what is due to Telegram, once each: the current Daily Top-5 and Safe Weekly
- * slips (live data only) and the result of every slip graded in the last 48 h. Each post
+ * slips (as archived, i.e. live data only) and the result of every slip graded in the last 48 h. Each post
  * is claimed in `notifications` first and released if Telegram refuses it.
  */
 export async function runTelegramNotifications(deps: NotifyDeps): Promise<NotifySummary> {
   let stage = "starting";
-  try {
-    return await run(deps, (next) => {
-      stage = next;
-    });
-  } catch (err) {
-    throw new NotifyRunError(stage, err);
-  }
+  return metered(async (meter) => {
+    try {
+      return await run(deps, (next) => {
+        stage = next;
+      });
+    } catch (err) {
+      throw new NotifyRunError(stage, err, meter.describe());
+    }
+  });
 }
 
 async function run(deps: NotifyDeps, step: (stage: string) => void): Promise<NotifySummary> {
@@ -129,36 +132,46 @@ async function run(deps: NotifyDeps, step: (stage: string) => void): Promise<Not
     )
   `;
 
-  // 1. Results first: they are time-sensitive and short.
-  step("grading slips");
-  try {
-    await (deps.grade ?? gradeArchivedSlips)({ sql });
-  } catch (err) {
-    console.error("[telegram] slip grading failed:", err);
-  }
-  step("reading graded slips");
+  // One read for everything that may be due: results graded in the last 48 h and the
+  // current day's / week's archived slips. Grading and building the slips happen in their
+  // own requests (GET /api/slips/archive and /api/slips, called by the workflow first), so
+  // this run stays far below the Workers per-invocation subrequest limit.
+  step("reading archived slips");
   const since = new Date(now.getTime() - RESULT_LOOKBACK_HOURS * 3600_000).toISOString();
-  const graded = await sql`
-    SELECT id, kind, period_key, slip, leg_results, generated_at, graded_at
+  const dayKey = utcDateKey(now);
+  const weekKey = isoWeekKey(now);
+  const rows = await sql`
+    SELECT id, kind, period_key, slip, leg_results, generated_at, graded_at, status
     FROM slip_snapshots
-    WHERE status <> 'PENDING' AND graded_at >= ${since}
-    ORDER BY graded_at ASC
-    LIMIT 10
+    WHERE (status <> 'PENDING' AND graded_at >= ${since})
+       OR (kind = 'daily' AND period_key = ${dayKey})
+       OR (kind = 'weekly' AND period_key = ${weekKey})
+    ORDER BY graded_at ASC NULLS LAST, kind ASC
+    LIMIT 12
   `;
-  step("formatting slip results");
-  for (const s of graded.map((r) => toArchivedSlip(r)).filter((x): x is ArchivedSlip => x !== null)) {
-    await post(`result:${s.kind}:${s.key}`, slipResultMessage(s, deps.siteUrl));
-  }
 
-  // 2. Today's and this week's slips, live data only.
-  step("loading today's slips");
-  const slips = await (deps.loadSlips ?? getSlips)({}, { now: () => now });
-  if (slips.source === "live") {
-    for (const slip of [slips.daily, slips.weekly]) {
-      if (slip.legs.length) await post(`slip:${slip.kind}:${slip.key}`, slipMessage(slip, deps.siteUrl));
+  step("formatting posts");
+  const due: { key: string; text: string }[] = [];
+  for (const r of rows) {
+    const s = toArchivedSlip(r);
+    if (!s) continue;
+    const current = (s.kind === "daily" && s.key === dayKey) || (s.kind === "weekly" && s.key === weekKey);
+    if (current && r.status === "PENDING") {
+      const slip = r.slip as Slip;
+      if (slip.legs.length) due.push({ key: `slip:${s.kind}:${s.key}`, text: slipMessage(slip, deps.siteUrl) });
+    } else if (r.status !== "PENDING" && r.graded_at && new Date(r.graded_at as string).getTime() >= Date.parse(since)) {
+      due.push({ key: `result:${s.kind}:${s.key}`, text: slipResultMessage(s, deps.siteUrl) });
     }
-  } else {
-    summary.skipped.push("slips (not live data)");
+  }
+  // Results first: they are time-sensitive and short.
+  due.sort((a, b) => Number(b.key.startsWith("result:")) - Number(a.key.startsWith("result:")));
+  if (!rows.some((r) => r.kind === "daily" && r.period_key === dayKey)) summary.skipped.push("daily slip (not archived yet)");
+
+  if (due.length) {
+    step("reading posted keys");
+    const keys = due.map((d) => d.key);
+    const done = new Set((await sql`SELECT key FROM notifications WHERE key = ANY(${keys})`).map((r) => String(r.key)));
+    for (const d of due) if (!done.has(d.key)) await post(d.key, d.text);
   }
   return summary;
 }
