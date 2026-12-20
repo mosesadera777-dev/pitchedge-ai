@@ -87,6 +87,17 @@ async function run(deps: NotifyDeps, step: (stage: string) => void): Promise<Not
     }
   };
 
+  // The table is new in v0.14; create it here so Telegram works without re-running
+  // db/schema.sql (same definition, idempotent).
+  step("creating the notifications table");
+  await sql`
+    CREATE TABLE IF NOT EXISTS notifications (
+      key        TEXT        PRIMARY KEY,
+      channel    TEXT        NOT NULL DEFAULT 'telegram',
+      sent_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+
   // 1. Results first: they are time-sensitive and short.
   step("grading slips");
   try {
