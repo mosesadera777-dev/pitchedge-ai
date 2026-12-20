@@ -11,6 +11,7 @@ import { POST as analyze } from "@/app/api/jackpots/analyze/route";
 import { POST as notifyRoute } from "@/app/api/notify/telegram/route";
 import { CLUBELO_FIXTURES_URL, findClubElo, getClubEloFixtures, parseClubEloFixtures } from "@/src/lib/clubelo";
 import { buildCsp } from "@/src/lib/csp";
+import { isSchemaMissingError } from "@/src/lib/db";
 import { getDemoMatches } from "@/src/lib/demo-data";
 import { createLayeredCache, memoryLayer } from "@/src/lib/edge-cache";
 import { MAX_POSTS_PER_RUN, NotifyRunError, runTelegramNotifications } from "@/src/lib/notify-service";
@@ -397,7 +398,7 @@ describe("Telegram posts", () => {
   });
 
   it("posts each slip and result once, and retries a failed post next run", async () => {
-    const { sql, sent } = fakeSql([gradedRow]);
+    const { sql, sent, log } = fakeSql([gradedRow]);
     const posted: string[] = [];
     let fail = true;
     const fetchImpl = (async (_url: string, init: RequestInit) => {
@@ -420,6 +421,7 @@ describe("Telegram posts", () => {
     expect(first.posted).toEqual([`slip:daily:${daily.key}`, `slip:weekly:${weekly.key}`]);
     expect(sent.has("result:daily:2026-12-19")).toBe(false); // released for a retry
     expect(first.errors).toEqual(["Telegram HTTP 429: flood"]);
+    expect(log.some((q) => q.startsWith("CREATE TABLE IF NOT EXISTS notif"))).toBe(true);
 
     fail = false;
     const second = await runTelegramNotifications(deps);
@@ -461,6 +463,13 @@ describe("Telegram posts", () => {
     expect(err.stage).toBe("reading graded slips");
     expect(err.dbCode).toBe("42501");
     expect(err.message).not.toContain("secret_stuff");
+  });
+
+  it("recognises a missing table with or without a Postgres code", () => {
+    expect(isSchemaMissingError(Object.assign(new Error("x"), { code: "42P01" }))).toBe(true);
+    expect(isSchemaMissingError(new Error('relation "notifications" does not exist'))).toBe(true);
+    expect(isSchemaMissingError(Object.assign(new Error('relation "x" does not exist'), { code: "42501" }))).toBe(false);
+    expect(isSchemaMissingError(new Error("timeout"))).toBe(false);
   });
 
   it("guards the cron endpoint with CRON_SECRET", async () => {

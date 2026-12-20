@@ -17,5 +17,8 @@ export function getDb(): NeonQueryFunction<false, false> {
 /** Postgres error codes that mean db/schema.sql has not been applied yet. */
 export function isSchemaMissingError(err: unknown): boolean {
   const code = (err as { code?: string } | null)?.code;
-  return code === "42P01" /* undefined_table */ || code === "42703" /* undefined_column */;
+  if (code === "42P01" /* undefined_table */ || code === "42703" /* undefined_column */) return true;
+  // Some driver errors carry no code; fall back to Postgres's own wording.
+  const message = err instanceof Error ? err.message : "";
+  return !code && /\b(relation|column) "[^"]+" does not exist\b/.test(message);
 }
