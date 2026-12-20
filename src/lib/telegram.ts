@@ -85,6 +85,43 @@ export function slipResultMessage(slip: ArchivedSlip, siteUrl: string): string {
   return lines.join("\n").slice(0, TELEGRAM_MAX);
 }
 
+export interface WeeklySummary {
+  /** ISO week, e.g. "2026-W51". */
+  week: string;
+  /** Monday of that week, YYYY-MM-DD (UTC). */
+  from: string;
+  /** Sunday of that week, YYYY-MM-DD (UTC). */
+  to: string;
+  forecasts: { n: number; favouriteWon: number; logLoss: number; naiveLogLoss: number } | null;
+  daily: { settled: number; won: number; legsWon: number; legsGraded: number };
+  weekly: { status: string; legsWon: number; legsGraded: number } | null;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const day = (ymd: string) => `${Number(ymd.slice(8, 10))} ${MONTHS[Number(ymd.slice(5, 7)) - 1] ?? ""}`;
+const share = (a: number, b: number) => (b ? `${Math.round((a / b) * 100)}%` : "–");
+
+/** Monday post: how last week's forecasts and slips did, good or bad. */
+export function weeklySummaryMessage(s: WeeklySummary, siteUrl: string): string {
+  const lines = [`<b>Week ${escapeHtml(s.week.slice(-2))} review</b> (${day(s.from)} to ${day(s.to)})`, ""];
+  if (s.forecasts) {
+    const f = s.forecasts;
+    lines.push(`<b>Forecasts:</b> ${f.n} matches, favourite won ${share(f.favouriteWon, f.n)}`);
+    lines.push(`Log-loss ${f.logLoss.toFixed(3)} vs ${f.naiveLogLoss.toFixed(3)} for a naive split (lower is better)`);
+  }
+  if (s.daily.settled) {
+    lines.push(`<b>Daily slips:</b> ${s.daily.won} of ${s.daily.settled} won · legs ${s.daily.legsWon}/${s.daily.legsGraded} (${share(s.daily.legsWon, s.daily.legsGraded)})`);
+  }
+  if (s.weekly) {
+    const verdict = s.weekly.status === "WON" ? "won" : s.weekly.status === "LOST" ? "lost" : s.weekly.status === "VOID" ? "void" : "still open";
+    lines.push(`<b>Safe weekly slip:</b> ${verdict} (${s.weekly.legsWon}/${s.weekly.legsGraded} legs)`);
+  }
+  lines.push("");
+  lines.push(`Full record: ${escapeHtml(siteUrl)}/history`);
+  lines.push(DISCLAIMER);
+  return lines.join("\n").slice(0, TELEGRAM_MAX);
+}
+
 export class TelegramError extends Error {
   constructor(
     message: string,

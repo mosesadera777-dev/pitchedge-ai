@@ -333,7 +333,7 @@ const NOW = new Date("2026-12-20T07:30:00Z");
 const daily = { ...buildDailySlip(getDemoMatches(NOW), NOW), generatedAt: NOW.toISOString() };
 const weekly = { ...buildWeeklySlip(getDemoMatches(NOW), NOW), generatedAt: NOW.toISOString() };
 
-function fakeSql(graded: Record<string, unknown>[] = []) {
+function fakeSql(graded: Record<string, unknown>[] = [], week: { forecasts?: Record<string, unknown>[]; slips?: Record<string, unknown>[] } = {}) {
   const sent = new Set<string>();
   const log: string[] = [];
   const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -352,6 +352,8 @@ function fakeSql(graded: Record<string, unknown>[] = []) {
       sent.delete(String(values[0]));
       return [];
     }
+    if (q.includes("FROM forecast_log")) return week.forecasts ?? [];
+    if (q.includes("SELECT kind, status, legs_won")) return week.slips ?? [];
     if (q.includes("FROM slip_snapshots")) return graded;
     return [];
   }) as unknown as Sql;
@@ -461,6 +463,44 @@ describe("Telegram posts", () => {
     // Each run: one read of the archive; no grading or slip building.
     expect(log.filter((q) => q.startsWith("SELECT id, kind"))).toHaveLength(3); // 3 runs
     expect(log.some((q) => q.startsWith("UPDATE"))).toBe(false);
+  });
+
+  it("posts last week's review once, with forecasts and slips", async () => {
+    const forecasts = [
+      ...Array.from({ length: 6 }, () => ({ p_home: 0.6, p_draw: 0.25, p_away: 0.15, outcome: "home" })),
+      ...Array.from({ length: 4 }, () => ({ p_home: 0.6, p_draw: 0.25, p_away: 0.15, outcome: "away" })),
+    ];
+    const slips = [
+      { kind: "daily", status: "WON", legs_won: 5, legs_lost: 0 },
+      { kind: "daily", status: "LOST", legs_won: 3, legs_lost: 2 },
+      { kind: "daily", status: "PENDING", legs_won: 0, legs_lost: 0 },
+      { kind: "weekly", status: "LOST", legs_won: 4, legs_lost: 1 },
+    ];
+    const { sql, sent } = fakeSql([], { forecasts, slips });
+    const texts: string[] = [];
+    const deps = {
+      sql,
+      telegram: { token: TG_TOKEN, chatId: "@pitchedge_tips" },
+      siteUrl: "https://pitchedge.test",
+      now: NOW, // Sunday 2026-12-20, so last week is W50 (7-13 Dec)
+      fetchImpl: (async (_u: string, init: RequestInit) => {
+        texts.push(JSON.parse(String(init.body)).text);
+        return Response.json({ ok: true });
+      }) as unknown as typeof fetch,
+    };
+    const first = await runTelegramNotifications(deps);
+    expect(first.posted).toEqual(["summary:weekly:2026-W50"]);
+    const msg = texts[0];
+    expect(msg).toContain("<b>Week 50 review</b> (7 Dec to 13 Dec)");
+    expect(msg).toContain("10 matches, favourite won 60%");
+    expect(msg).toContain("Daily slips:</b> 1 of 2 won · legs 8/10 (80%)");
+    expect(msg).toContain("Safe weekly slip:</b> lost (4/5 legs)");
+    expect(msg).toContain("https://pitchedge.test/history");
+    expect(sent.has("summary:weekly:2026-W50")).toBe(true);
+    expect((await runTelegramNotifications(deps)).posted).toEqual([]);
+
+    const empty = fakeSql();
+    expect((await runTelegramNotifications({ ...deps, sql: empty.sql })).posted).toEqual([]); // nothing to report
   });
 
   it("caps posts per run and notes a slip that is not archived yet", async () => {
