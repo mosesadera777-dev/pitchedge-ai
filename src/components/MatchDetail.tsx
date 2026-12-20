@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { Minus, TrendingUp, X } from "lucide-react";
+import { CloudSun, Minus, TrendingUp, X } from "lucide-react";
 import { usePlayers, useTeamNews } from "../hooks/use-api";
-import type { SideNews } from "../lib/team-news";
+import type { SideNews, TeamNews } from "../lib/team-news";
 import { CATEGORY_META } from "../lib/categories";
 import { formatKickoff } from "../lib/format";
 import type { FootballMatch, KeyFactor, TeamStrength } from "../types/football";
@@ -79,6 +79,47 @@ function NewsSide({ side }: { side: SideNews }) {
   );
 }
 
+/** ClubElo's independent forecast, with a note when it disagrees by 10+ points. */
+function ClubEloLine({ match }: { match: FootballMatch }) {
+  const c = match.clubElo!;
+  const pct = (v: number) => Math.round(v * 100);
+  const ours = { home: match.homeProbability, draw: match.drawProbability, away: match.awayProbability };
+  const gaps = (["home", "draw", "away"] as const).map((k) => ({ k, d: pct(c[k]) - ours[k] }));
+  const big = gaps.reduce((a, b) => (Math.abs(b.d) > Math.abs(a.d) ? b : a));
+  const label = { home: match.homeTeam, draw: "the draw", away: match.awayTeam }[big.k];
+  return (
+    <p className="text-[11px] text-slate-400">
+      <span className="text-slate-500">Second opinion — ClubElo:</span> {match.homeTeam} {pct(c.home)}% · Draw {pct(c.draw)}% · {match.awayTeam}{" "}
+      {pct(c.away)}%
+      {Math.abs(big.d) >= 10 ? (
+        <span className="text-amber-300/90">
+          {" "}
+          ({big.d > 0 ? "higher" : "lower"} on {label} by {Math.abs(big.d)} points — worth checking team news)
+        </span>
+      ) : null}
+    </p>
+  );
+}
+
+function WeatherLine({ news }: { news: TeamNews }) {
+  const w = news.weather;
+  if (!w) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg bg-slate-950/60 px-3 py-2 text-xs text-slate-300 ring-1 ring-slate-800">
+      <CloudSun size={14} className="text-sky-300" aria-hidden />
+      <span>
+        Kickoff weather{news.venue ? ` in ${news.venue.city}` : ""}: <strong className="text-white">{w.summary}</strong>, {w.tempC}°C, wind{" "}
+        {w.windKmh} km/h{w.precipProbability !== null ? `, ${w.precipProbability}% chance of rain` : ""}
+      </span>
+      {w.flags.map((f) => (
+        <span key={f} className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-300">
+          {f}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function TeamNewsSection({ match }: { match: FootballMatch }) {
   const [openedAt] = useState(() => Date.now());
   const enabled = match.id.startsWith("fd-") && match.status !== "finished" && Date.parse(match.kickoff) - openedAt <= NEWS_HORIZON_MS;
@@ -92,13 +133,15 @@ function TeamNewsSection({ match }: { match: FootballMatch }) {
         <p className="text-[11px] text-slate-500">Team news unavailable{data?.status === "unavailable" ? `: ${data.reason}` : ""}.</p>
       ) : (
         <>
+          <WeatherLine news={data.news} />
           <div className="grid gap-2 sm:grid-cols-2">
             <NewsSide side={data.news.home} />
             <NewsSide side={data.news.away} />
           </div>
           <p className="text-[11px] text-slate-500">
-            From API-Football{data.news.lineupsConfirmed ? "" : "; lineups appear about 30 minutes before kickoff"}. Shown for context — the
-            probabilities above don&apos;t adjust for absences.
+            From API-Football{data.news.lineupsConfirmed ? "" : "; lineups appear about 30 minutes before kickoff"}
+            {data.news.weather ? "; weather from Open-Meteo" : ""}. Shown for context — the probabilities above don&apos;t adjust for
+            absences or weather.
           </p>
         </>
       )}
@@ -301,6 +344,7 @@ export default function MatchDetail({ match, onClose }: { match: FootballMatch; 
                 </p>
               </div>
             )}
+            {match.clubElo && <ClubEloLine match={match} />}
             {match.dataQuality === "partial" && (
               <p className="text-[11px] text-amber-300/90">
                 Partial data: one or both teams have no current league table, so this estimate leans on league averages.

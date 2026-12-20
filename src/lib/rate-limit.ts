@@ -9,13 +9,15 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
  * in-memory window per server instance / isolate, which is best-effort only.
  */
 
-export type RateLimitBucket = "login" | "write" | "analyze";
+export type RateLimitBucket = "login" | "write" | "analyze" | "report";
 
 const LIMITS: Record<RateLimitBucket, { limit: number; windowSeconds: number; binding: string }> = {
   login: { limit: 5, windowSeconds: 60, binding: "LOGIN_RATE_LIMITER" },
   write: { limit: 30, windowSeconds: 60, binding: "WRITE_RATE_LIMITER" },
   // Public jackpot analysis: shares the write limiter's namespace with its own keys.
   analyze: { limit: 30, windowSeconds: 60, binding: "WRITE_RATE_LIMITER" },
+  // Browser error reports (Sentry relay): same namespace, own keys.
+  report: { limit: 10, windowSeconds: 60, binding: "WRITE_RATE_LIMITER" },
 };
 
 interface RateLimitBinding {

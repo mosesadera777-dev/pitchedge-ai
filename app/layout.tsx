@@ -2,7 +2,8 @@ import type { Metadata, Viewport } from "next";
 import { Inter } from "next/font/google";
 import { headers } from "next/headers";
 import AppShell from "@/src/components/AppShell";
-import { getSiteUrl, OG_IMAGE, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE } from "@/src/lib/site";
+import { CF_BEACON_SRC } from "@/src/lib/csp";
+import { getSiteUrl, OG_IMAGE, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, webAnalyticsToken } from "@/src/lib/site";
 import "./globals.css";
 
 const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
@@ -42,11 +43,16 @@ export const viewport: Viewport = {
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   // Reading request headers opts every page into dynamic rendering, which the per-request
   // CSP nonce set in proxy.ts requires (static HTML can't carry a fresh nonce).
-  await headers();
+  const nonce = (await headers()).get("x-nonce") ?? undefined;
+  // Optional, cookieless Cloudflare Web Analytics (page views only; no personal data).
+  const beaconToken = webAnalyticsToken();
   return (
     <html lang="en" className={`dark ${inter.variable}`}>
       <body className="min-h-screen bg-slate-950 font-sans text-slate-100 antialiased">
         <AppShell>{children}</AppShell>
+        {beaconToken ? (
+          <script defer src={CF_BEACON_SRC} data-cf-beacon={JSON.stringify({ token: beaconToken })} nonce={nonce} />
+        ) : null}
       </body>
     </html>
   );

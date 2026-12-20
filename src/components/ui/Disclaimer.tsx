@@ -19,7 +19,7 @@ export function DisclaimerFooter() {
           <Link href="/privacy" className="text-slate-400 hover:text-white">Privacy Policy</Link>
           <Link href="/terms" className="text-slate-400 hover:text-white">Terms of Use</Link>
         </nav>
-        <p>Data: football-data.org · xG and closing odds: Football-Data.co.uk · player statistics: API-Football. 18+ only.</p>
+        <p>Data: football-data.org · xG and closing odds: Football-Data.co.uk · player statistics: API-Football · ratings: ClubElo · weather: Open-Meteo. 18+ only.</p>
       </div>
     </footer>
   );

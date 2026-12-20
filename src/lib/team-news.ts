@@ -15,6 +15,7 @@
  */
 import { ApiFootballError, type ApiFootballClient } from "./api-football";
 import type { LayeredCache } from "./edge-cache";
+import type { KickoffWeather } from "./weather";
 import { teamNamesMatch } from "./player-props";
 
 export const DAY_FIXTURES_TTL = 6 * 3600;
@@ -33,7 +34,7 @@ const KICKOFF_TOLERANCE_MS = 6 * 3600_000;
 /* ---------------- Raw shapes ---------------- */
 
 export interface RawDayFixture {
-  fixture?: { id?: number; date?: string };
+  fixture?: { id?: number; date?: string; venue?: { name?: string | null; city?: string | null } };
   league?: { id?: number; name?: string; country?: string };
   teams?: { home?: { id?: number; name?: string }; away?: { id?: number; name?: string } };
 }
@@ -62,6 +63,8 @@ export interface DayFixture {
   homeName: string;
   awayId: number;
   awayName: string;
+  /** Stadium and city (API-Football), used for the kickoff weather. */
+  venue?: { name: string; city: string };
 }
 
 export interface Absence {
@@ -95,6 +98,9 @@ export interface TeamNews {
   /** True once both confirmed lineups are in. */
   lineupsConfirmed: boolean;
   checkedAt: string;
+  venue?: { name: string; city: string; country: string };
+  /** Forecast for the kickoff hour (Open-Meteo), when the venue could be located. */
+  weather?: KickoffWeather;
 }
 
 export type NewsResult =
@@ -113,7 +119,19 @@ export function parseDayFixtures(raw: RawDayFixture[]): DayFixture[] {
     const h = e.teams?.home;
     const a = e.teams?.away;
     if (!id || !date || !h?.id || !a?.id || !h.name || !a.name) continue;
-    out.push({ id, date, leagueId: e.league?.id ?? null, league: e.league?.name ?? "", country: e.league?.country ?? "", homeId: h.id, homeName: h.name, awayId: a.id, awayName: a.name });
+    const city = e.fixture?.venue?.city?.trim();
+    out.push({
+      id,
+      date,
+      leagueId: e.league?.id ?? null,
+      league: e.league?.name ?? "",
+      country: e.league?.country ?? "",
+      homeId: h.id,
+      homeName: h.name,
+      awayId: a.id,
+      awayName: a.name,
+      ...(city ? { venue: { name: e.fixture?.venue?.name?.trim() ?? "", city } } : {}),
+    });
   }
   return out;
 }
@@ -247,7 +265,7 @@ export function createTeamNewsLoader(deps: TeamNewsDeps) {
   }
 
   async function dayFixtures(date: string): Promise<DayFixture[]> {
-    const res = await deps.cache.getOrLoad(`af:dayfixtures:v1:${date}`, { ttlSeconds: DAY_FIXTURES_TTL, staleSeconds: DAY_FIXTURES_STALE }, async () =>
+    const res = await deps.cache.getOrLoad(`af:dayfixtures:v2:${date}`, { ttlSeconds: DAY_FIXTURES_TTL, staleSeconds: DAY_FIXTURES_STALE }, async () =>
       parseDayFixtures(await upstream<RawDayFixture>(`/fixtures?date=${date}&timezone=UTC`))
     );
     return res.value;
@@ -311,7 +329,15 @@ export function createTeamNewsLoader(deps: TeamNewsDeps) {
       const a = side(fixture.awayId, away);
       return {
         status: "ok",
-        news: { fixtureId: fixture.id, league: fixture.league, home: h, away: a, lineupsConfirmed: Boolean(h.lineup && a.lineup), checkedAt: new Date(now()).toISOString() },
+        news: {
+          fixtureId: fixture.id,
+          league: fixture.league,
+          home: h,
+          away: a,
+          lineupsConfirmed: Boolean(h.lineup && a.lineup),
+          checkedAt: new Date(now()).toISOString(),
+          ...(fixture.venue ? { venue: { ...fixture.venue, country: fixture.country } } : {}),
+        },
       };
     } catch (err) {
       if (!(err instanceof Skip) && !(err instanceof ApiFootballError)) console.error("[team-news] lookup failed:", err);

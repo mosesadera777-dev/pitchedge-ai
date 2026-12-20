@@ -400,6 +400,8 @@ export interface AnalyzeRequest {
   operator: string;
   fixtures: ParsedFixture[];
   demo: boolean;
+  /** Cloudflare Turnstile widget token (checked by the route when Turnstile is on). */
+  turnstileToken?: string;
 }
 
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e]/g;
@@ -416,7 +418,7 @@ const onlyKeys = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).
 
 /** Strict validation of a POST /api/jackpots/analyze body. Unknown keys are rejected. */
 export function parseAnalyzeRequest(body: unknown): { ok: true; value: AnalyzeRequest } | { ok: false; error: string } {
-  if (!isPlainObject(body) || !onlyKeys(body, ["operator", "fixtures", "doubles", "triples", "demo"])) {
+  if (!isPlainObject(body) || !onlyKeys(body, ["operator", "fixtures", "doubles", "triples", "demo", "turnstileToken"])) {
     return { ok: false, error: "Invalid request body." };
   }
   const operator = body.operator === undefined || body.operator === "" ? "Custom jackpot" : cleanText(body.operator, 60);
@@ -447,5 +449,10 @@ export function parseAnalyzeRequest(body: unknown): { ok: true; value: AnalyzeRe
   if (!legacy(body.doubles, 10) || !legacy(body.triples, 5)) return { ok: false, error: "Invalid request body." };
   if (body.demo !== undefined && typeof body.demo !== "boolean") return { ok: false, error: "Invalid request body." };
 
-  return { ok: true, value: { operator, fixtures, demo: body.demo === true } };
+  if (body.turnstileToken !== undefined && (typeof body.turnstileToken !== "string" || body.turnstileToken.length > 2048)) {
+    return { ok: false, error: "Invalid request body." };
+  }
+  const turnstileToken = typeof body.turnstileToken === "string" && body.turnstileToken ? body.turnstileToken : undefined;
+
+  return { ok: true, value: { operator, fixtures, demo: body.demo === true, ...(turnstileToken ? { turnstileToken } : {}) } };
 }
