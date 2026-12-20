@@ -38,7 +38,8 @@ export async function POST(request: Request) {
     // Caller is the cron job (bearer secret), so name the failing step and error type,
     // but never the message: it could contain SQL or data.
     if (err instanceof NotifyRunError) {
-      const kind = err.dbCode ? `database error ${err.dbCode}` : cause instanceof Error ? cause.name : "unknown error";
+      const name = cause instanceof Error ? cause.name : "unknown error";
+      const kind = err.dbCode ? `database error ${err.dbCode}` : err.transport ? `${name}: ${err.transport}` : name;
       return jsonError(500, `Notification run failed while ${err.stage} (${kind}).`);
     }
     return jsonError(500, "Notification run failed.");

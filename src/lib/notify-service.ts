@@ -28,6 +28,17 @@ export class NotifyRunError extends Error {
   ) {
     super(`Notification run failed while ${stage}`);
   }
+  /**
+   * For a database error without a Postgres code, the driver's transport category:
+   * "connection failed" or "HTTP <status>". Never the message text (it can hold SQL).
+   */
+  get transport(): string | undefined {
+    const message = this.cause instanceof Error ? this.cause.message : "";
+    if (/^Error connecting to database/.test(message)) return "connection failed";
+    const status = message.match(/^Server error \(HTTP status (\d{3})\)/)?.[1];
+    return status ? `HTTP ${status}` : undefined;
+  }
+
   /** Postgres error code (e.g. "42P01"), if the cause was a database error. */
   get dbCode(): string | undefined {
     const code = (this.cause as { code?: unknown } | null)?.code;

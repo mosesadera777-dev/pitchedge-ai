@@ -463,6 +463,9 @@ describe("Telegram posts", () => {
     expect(err.stage).toBe("reading graded slips");
     expect(err.dbCode).toBe("42501");
     expect(err.message).not.toContain("secret_stuff");
+    expect(new NotifyRunError("x", new Error('Server error (HTTP status 507): {"msg":"secret"}')).transport).toBe("HTTP 507");
+    expect(new NotifyRunError("x", new Error("Error connecting to database: TypeError: fetch failed")).transport).toBe("connection failed");
+    expect(new NotifyRunError("x", new Error("syntax error at or near")).transport).toBeUndefined();
   });
 
   it("recognises a missing table with or without a Postgres code", () => {
