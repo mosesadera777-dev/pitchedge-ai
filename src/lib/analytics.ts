@@ -26,7 +26,7 @@ export type EvVerdict = "+EV" | "-EV" | "Break-even";
 export interface EvEdge {
   /** What the bookmaker's price implies, % (with margin). */
   impliedProbability: number;
-  /** PitchEdge AI's calibrated probability for the same outcome, %. */
+  /** PitchEdge's calibrated probability for the same outcome, %. */
   modelProbability: number;
   /** Model minus implied probability, percentage points. */
   edge: number;

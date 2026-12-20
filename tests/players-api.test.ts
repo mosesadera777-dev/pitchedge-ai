@@ -155,7 +155,7 @@ describe("SEO helpers", () => {
   it("builds complete per-page social metadata", () => {
     const m = pageMetadata({ title: "Player props", description: "d", path: "/players" });
     expect(m.alternates?.canonical).toBe("/players");
-    expect(m.openGraph).toMatchObject({ url: "/players", title: "Player props · PitchEdge AI" });
+    expect(m.openGraph).toMatchObject({ url: "/players", title: "Player props · PitchEdge" });
     expect(m.twitter).toMatchObject({ card: "summary_large_image" });
   });
 });

@@ -43,7 +43,7 @@ export default function ModelAccuracy() {
         <div>
           <h2 className="text-sm font-semibold text-white">Model accuracy (walk-forward backtest)</h2>
           <p className="text-[11px] text-slate-500">
-            Every match predicted only from results before it. Log-loss and Brier score: lower is better. Compared with the previous ratings model and naive home/draw/away base rates, and — where Football-Data.co.uk has closing odds — the bookmakers&apos; de-vigged closing prices, the sharpest public benchmark.
+            Every match predicted only from results before it. Log-loss and Brier score: lower is better. Compared with the previous ratings model and naive home/draw/away base rates, and, where Football-Data.co.uk has closing odds, the bookmakers&apos; de-vigged closing prices (the toughest public benchmark).
           </p>
         </div>
       </div>
@@ -58,7 +58,7 @@ export default function ModelAccuracy() {
         ) : (
           <div className="space-y-4">
             {data.leagues.length === 0 ? (
-              <p className="text-xs text-slate-400">Backtests are still being prepared — check back in a few minutes.</p>
+              <p className="text-xs text-slate-400">Backtests are still being prepared. Check back in a few minutes.</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full min-w-[560px] text-xs tabular-nums">
@@ -90,7 +90,7 @@ export default function ModelAccuracy() {
 
             {data.reliability.some((b) => b.n > 0) && (
               <div>
-                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Calibration: favourite&apos;s predicted chance vs how often it won</div>
+                <div className="text-[11px] text-slate-500">Calibration: favourite&apos;s predicted chance vs how often it won</div>
                 <div className="mt-1.5 flex flex-wrap gap-2 text-[11px] tabular-nums">
                   {data.reliability
                     .filter((b) => b.n > 0)

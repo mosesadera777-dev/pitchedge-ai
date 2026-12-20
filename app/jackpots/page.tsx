@@ -6,7 +6,7 @@ import { turnstileSiteKey } from "@/src/lib/turnstile";
 export const metadata: Metadata = pageMetadata({
   title: "Jackpot analyzer",
   description:
-    "Analyze any 13–17 match football jackpot: one data-driven 1, X or 2 pick per match with probabilities, confidence and key reasons — lower leagues included.",
+    "Analyse a 13 to 17 match football jackpot: one 1, X or 2 pick per match with probabilities, confidence and the main reason, lower leagues included.",
   path: "/jackpots",
 });
 

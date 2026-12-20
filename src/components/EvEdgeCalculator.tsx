@@ -30,7 +30,7 @@ const VERDICT_STYLE: Record<EvVerdict, string> = {
 function Stat({ label, value, tone = "text-white" }: { label: string; value: string; tone?: string }) {
   return (
     <div className="rounded-md bg-slate-900 p-2">
-      <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="text-[11px] text-slate-500">{label}</div>
       <div className={`font-semibold tabular-nums ${tone}`}>{value}</div>
     </div>
   );
@@ -38,7 +38,7 @@ function Stat({ label, value, tone = "text-white" }: { label: string; value: str
 
 /**
  * "Compare Bookmaker Odds (+EV Edge)": any visitor types a decimal price and sees what it
- * implies against PitchEdge AI's calibrated probability. Purely client-side — no API calls.
+ * implies against PitchEdge's calibrated probability. Purely client-side — no API calls.
  */
 export default function EvEdgeCalculator({ match, compact = false }: { match: FootballMatch; compact?: boolean }) {
   const options = outcomeOptions(match);
@@ -58,12 +58,12 @@ export default function EvEdgeCalculator({ match, compact = false }: { match: Fo
       {!compact && (
         <div className="flex items-center gap-2 text-xs font-medium text-slate-300">
           <Calculator size={14} className="text-slate-400" />
-          Compare Bookmaker Odds (+EV Edge)
+          Compare with bookmaker odds
         </div>
       )}
       <div className={`${compact ? "" : "mt-2"} flex flex-wrap items-end gap-2`}>
         <div className="min-w-0 flex-1">
-          <label htmlFor={selectId} className="block text-[10px] uppercase tracking-wider text-slate-500">
+          <label htmlFor={selectId} className="block text-[11px] text-slate-500">
             Outcome
           </label>
           <select
@@ -80,7 +80,7 @@ export default function EvEdgeCalculator({ match, compact = false }: { match: Fo
           </select>
         </div>
         <div>
-          <label htmlFor={inputId} className="block text-[10px] uppercase tracking-wider text-slate-500">
+          <label htmlFor={inputId} className="block text-[11px] text-slate-500">
             Decimal odds
           </label>
           <input
@@ -116,7 +116,7 @@ export default function EvEdgeCalculator({ match, compact = false }: { match: Fo
             </div>
             <div className={`grid gap-2 text-xs ${compact ? "grid-cols-2" : "grid-cols-2 sm:grid-cols-4"}`}>
               <Stat label="Bookmaker implied" value={`${edge.impliedProbability}%`} />
-              <Stat label="PitchEdge AI" value={`${edge.modelProbability}%`} tone="text-emerald-300" />
+              <Stat label="PitchEdge" value={`${edge.modelProbability}%`} tone="text-emerald-300" />
               {!compact && <Stat label="Fair odds" value={edge.fairOdds.toFixed(2)} />}
               {!compact && (
                 <Stat

@@ -127,10 +127,10 @@ export default function HistoryLedger() {
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatsCard title="Hit rate" value={stats.hitRate === null ? "—" : `${stats.hitRate}%`} description={`${stats.won} won / ${stats.settled} settled`} accent="emerald" />
-        <StatsCard title="Net units" value={formatUnits(stats.netUnits)} description={`Flat stakes · ${stats.staked}u risked`} accent={stats.netUnits >= 0 ? "emerald" : "rose"} />
-        <StatsCard title="ROI" value={stats.roi === null ? "—" : `${stats.roi > 0 ? "+" : ""}${stats.roi}%`} description="Return per unit staked" accent="sky" />
-        <StatsCard title="Pending" value={stats.pending} description={`${stats.total} tracked · ${stats.void} void`} accent="amber" />
+        <StatsCard title="Hit rate" value={stats.hitRate === null ? "—" : `${stats.hitRate}%`} description={`${stats.won} won / ${stats.settled} settled`} />
+        <StatsCard title="Net units" value={formatUnits(stats.netUnits)} description={`Flat stakes · ${stats.staked}u risked`} />
+        <StatsCard title="ROI" value={stats.roi === null ? "—" : `${stats.roi > 0 ? "+" : ""}${stats.roi}%`} description="Return per unit staked" />
+        <StatsCard title="Pending" value={stats.pending} description={`${stats.total} tracked · ${stats.void} void`} />
       </div>
 
       {stats.cumulative.length >= 2 && (

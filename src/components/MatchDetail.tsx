@@ -44,7 +44,7 @@ function MatchPlayerProps({ match }: { match: FootballMatch }) {
         ))}
       </div>
       {data?.source !== "live" && (
-        <p className="text-[11px] text-slate-500">Demo squads — synthetic role players, not real names.</p>
+        <p className="text-[11px] text-slate-500">Demo squads: synthetic role players, not real names.</p>
       )}
     </Section>
   );
@@ -89,12 +89,12 @@ function ClubEloLine({ match }: { match: FootballMatch }) {
   const label = { home: match.homeTeam, draw: "the draw", away: match.awayTeam }[big.k];
   return (
     <p className="text-[11px] text-slate-400">
-      <span className="text-slate-500">Second opinion — ClubElo:</span> {match.homeTeam} {pct(c.home)}% · Draw {pct(c.draw)}% · {match.awayTeam}{" "}
+      <span className="text-slate-500">ClubElo:</span> {match.homeTeam} {pct(c.home)}% · Draw {pct(c.draw)}% · {match.awayTeam}{" "}
       {pct(c.away)}%
       {Math.abs(big.d) >= 10 ? (
         <span className="text-amber-300/90">
           {" "}
-          ({big.d > 0 ? "higher" : "lower"} on {label} by {Math.abs(big.d)} points — worth checking team news)
+          ({big.d > 0 ? "higher" : "lower"} on {label} by {Math.abs(big.d)} points; worth checking team news)
         </span>
       ) : null}
     </p>
@@ -140,7 +140,7 @@ function TeamNewsSection({ match }: { match: FootballMatch }) {
           </div>
           <p className="text-[11px] text-slate-500">
             From API-Football{data.news.lineupsConfirmed ? "" : "; lineups appear about 30 minutes before kickoff"}
-            {data.news.weather ? "; weather from Open-Meteo" : ""}. Shown for context — the probabilities above don&apos;t adjust for
+            {data.news.weather ? "; weather from Open-Meteo" : ""}. Shown for context; the probabilities above don&apos;t adjust for
             absences or weather.
           </p>
         </>
@@ -152,7 +152,7 @@ function TeamNewsSection({ match }: { match: FootballMatch }) {
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <section className="space-y-3">
-      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">{title}</h3>
+      <h3 className="text-xs font-semibold text-slate-400">{title}</h3>
       {children}
     </section>
   );
@@ -277,17 +277,17 @@ export default function MatchDetail({ match, onClose }: { match: FootballMatch; 
             </div>
             <div className="mt-4 grid grid-cols-3 gap-3 text-center">
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Pick</div>
+                <div className="text-[11px] text-slate-500">Pick</div>
                 <div className={`mt-0.5 text-sm font-semibold ${match.category === "avoid" ? "text-slate-400" : "text-emerald-300"}`}>
                   {match.recommendedPick}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Probability</div>
+                <div className="text-[11px] text-slate-500">Probability</div>
                 <div className="mt-0.5 text-sm font-semibold tabular-nums text-white">{match.pickProbability}%</div>
               </div>
               <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Confidence</div>
+                <div className="text-[11px] text-slate-500">Confidence</div>
                 <div className="mt-0.5 text-sm font-semibold tabular-nums text-white">{match.confidence}%</div>
               </div>
             </div>
@@ -312,17 +312,17 @@ export default function MatchDetail({ match, onClose }: { match: FootballMatch; 
               <div className="space-y-1.5 text-xs">
                 <div className="grid grid-cols-3 gap-2">
                   <div className="rounded-lg bg-slate-900/60 px-3 py-2">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-500">Exp. goals (H–A)</div>
+                    <div className="text-[11px] text-slate-500">Exp. goals (H–A)</div>
                     <div className="font-semibold tabular-nums text-white">
                       {match.scoreline.homeGoals.toFixed(2)} – {match.scoreline.awayGoals.toFixed(2)}
                     </div>
                   </div>
                   <div className="rounded-lg bg-slate-900/60 px-3 py-2">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-500">Over 2.5</div>
+                    <div className="text-[11px] text-slate-500">Over 2.5</div>
                     <div className="font-semibold tabular-nums text-white">{match.scoreline.over25}%</div>
                   </div>
                   <div className="rounded-lg bg-slate-900/60 px-3 py-2">
-                    <div className="text-[10px] uppercase tracking-wider text-slate-500">Both score</div>
+                    <div className="text-[11px] text-slate-500">Both score</div>
                     <div className="font-semibold tabular-nums text-white">{match.scoreline.btts}%</div>
                   </div>
                 </div>

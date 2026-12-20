@@ -393,7 +393,7 @@ export function buildWeeklySlip(matches: FootballMatch[], now: Date): Slip {
 
 /* ---------------- Export ---------------- */
 
-export function formatSlipText(slip: Slip, siteName = "PitchEdge AI"): string {
+export function formatSlipText(slip: Slip, siteName = "PitchEdge"): string {
   const lines = [`${siteName} — ${slip.title} (${slip.key})`, ""];
   slip.legs.forEach((l, i) => {
     lines.push(`${i + 1}. ${l.homeTeam} vs ${l.awayTeam} (${l.league}, ${l.kickoff.slice(0, 16).replace("T", " ")} UTC)`);

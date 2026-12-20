@@ -117,7 +117,7 @@ export default function SlipArchive() {
             <History size={16} className="text-slate-400" /> Recent Graded Slips
           </h2>
           <p className="text-[11px] text-slate-500">
-            Every live slip is archived exactly as published and graded from official full-time scores — wins and losses alike.
+            Every live slip is archived as published and graded from official full-time scores, wins and losses alike.
           </p>
         </div>
         {data?.configured && (

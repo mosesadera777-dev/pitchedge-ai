@@ -21,7 +21,7 @@ export default function StandingsTable() {
             {data?.competition ?? LEAGUES.find((l) => l.code === league)?.name}
           </h2>
           <p className="text-[11px] text-slate-500">
-            Season table — the strength inputs behind every prediction
+            Season table: the strength inputs behind every prediction
             {data?.source === "demo" && <span className="ml-1 text-amber-300/90">· demo data</span>}
           </p>
         </div>

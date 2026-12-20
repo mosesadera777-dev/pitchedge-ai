@@ -18,7 +18,7 @@ export default function LegalPage({ title, intro, children }: { title: string; i
   return (
     <article className="mx-auto max-w-3xl space-y-6 rounded-2xl border border-slate-800/80 bg-slate-900/40 p-5 sm:p-8">
       <header className="space-y-2 border-b border-slate-800/80 pb-5">
-        <p className="text-[11px] font-semibold uppercase tracking-wider text-emerald-400">PitchEdge AI</p>
+        <p className="text-xs font-medium text-emerald-400">PitchEdge</p>
         <h2 className="text-xl font-semibold tracking-tight text-white">{title}</h2>
         <p className="text-[13px] leading-relaxed text-slate-400">{intro}</p>
         <p className="text-[11px] text-slate-500">Last updated {LEGAL_LAST_UPDATED}</p>
