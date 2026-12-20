@@ -6,6 +6,7 @@ import { fixtureVerdict, footballDataId } from "./settlement";
 import type { Sql } from "./settlement-service";
 import { getSharedCache } from "./shared-cache";
 import type { FootballMatch } from "../types/football";
+import type { Probs } from "./model-evaluation";
 
 export interface ForecastLogDeps {
   sql?: Sql;
@@ -148,7 +149,8 @@ export async function getLiveTrackRecord(deps: ForecastLogDeps = {}): Promise<Li
     const since = new Date(now.getTime() - TRACK_RECORD_DAYS * 86_400_000).toISOString();
     const rows = await sql`
       SELECT match_id, kickoff, home, away, league_code, league, model, model_version,
-             p_home, p_draw, p_away, pick, home_goals, away_goals
+             p_home, p_draw, p_away, pick, home_goals, away_goals,
+             context->'features'->'clubElo' AS club_elo
       FROM forecast_log
       WHERE outcome IN ('home', 'draw', 'away') AND kickoff >= ${since}
       ORDER BY kickoff DESC
@@ -168,6 +170,9 @@ export async function getLiveTrackRecord(deps: ForecastLogDeps = {}): Promise<Li
       pick: String(r.pick),
       homeGoals: num(r.home_goals),
       awayGoals: num(r.away_goals),
+      ...(r.club_elo && typeof r.club_elo === "object"
+        ? { clubElo: { home: num((r.club_elo as Probs).home), draw: num((r.club_elo as Probs).draw), away: num((r.club_elo as Probs).away) } }
+        : {}),
     }));
     return buildLiveTrackRecord(graded, num(pendingRows[0]?.n), now);
   } catch (err) {

@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Info } from "lucide-react";
 
 export const DISCLAIMER_TEXT =
-  "PitchEdge predictions are statistical estimates generated from public league data for informational and educational purposes only. They are not guarantees of any outcome and are not financial or betting advice. Football is unpredictable — past model performance does not indicate future results.";
+  "PitchEdge predictions are statistical estimates generated from public league data for informational and educational purposes only. They are not guarantees of any outcome and are not financial or betting advice. Football is unpredictable, and past model performance does not indicate future results.";
 
 export function DisclaimerFooter() {
   return (

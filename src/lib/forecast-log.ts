@@ -78,6 +78,8 @@ export interface GradedForecast {
   pick: string;
   homeGoals: number;
   awayGoals: number;
+  /** ClubElo's pre-match probabilities, when they were logged with the forecast. */
+  clubElo?: Probs;
 }
 
 export interface LiveTrackRecordGroup {
@@ -99,6 +101,11 @@ export interface LiveTrackRecord {
   overall: Scores | null;
   /** Same matches scored with the long-run 45/27/28 home/draw/away split, for comparison. */
   baseRate: Scores | null;
+  /**
+   * Head-to-head with ClubElo on the graded matches where its forecast was logged too
+   * (both scored on exactly the same matches). Null until there are enough of them.
+   */
+  clubElo: { model: Scores; clubElo: Scores } | null;
   byLeague: LiveTrackRecordGroup[];
   byModel: LiveTrackRecordGroup[];
   reliability: ReturnType<typeof reliability>;
@@ -123,7 +130,11 @@ export const MIN_GROUP = 20;
 const favouriteOf = (p: Probs): Outcome => (p.home >= p.draw && p.home >= p.away ? "home" : p.away >= p.draw ? "away" : "draw");
 
 export function emptyLiveTrackRecord(configured: boolean, reason?: string): LiveTrackRecord {
-  return { configured, reason, generatedAt: new Date().toISOString(), pending: 0, graded: 0, since: null, overall: null, baseRate: null, byLeague: [], byModel: [], reliability: [], recent: [] };
+  return { configured, reason, generatedAt: new Date().toISOString(), pending: 0, graded: 0, since: null, overall: null, baseRate: null, clubElo: null, byLeague: [], byModel: [], reliability: [], recent: [] };
+}
+
+function validProbs(p: Probs): boolean {
+  return [p.home, p.draw, p.away].every((v) => typeof v === "number" && Number.isFinite(v) && v >= 0) && p.home + p.draw + p.away > 0.5;
 }
 
 export function buildLiveTrackRecord(rows: GradedForecast[], pending: number, now: Date): LiveTrackRecord {
@@ -138,6 +149,7 @@ export function buildLiveTrackRecord(rows: GradedForecast[], pending: number, no
       .sort((a, b) => b.scores.n - a.scores.n);
   };
   const byDate = [...scored].sort((a, b) => b.r.kickoff.localeCompare(a.r.kickoff));
+  const withElo = scored.filter((s) => s.r.clubElo && validProbs(s.r.clubElo));
   return {
     configured: true,
     generatedAt: now.toISOString(),
@@ -146,6 +158,13 @@ export function buildLiveTrackRecord(rows: GradedForecast[], pending: number, no
     since: byDate[byDate.length - 1].r.kickoff,
     overall: score(scored.map(({ p, outcome }) => ({ p, outcome }))),
     baseRate: score(scored.map(({ outcome }) => ({ p: LONG_RUN_BASE, outcome }))),
+    clubElo:
+      withElo.length >= MIN_GROUP
+        ? {
+            model: score(withElo.map(({ p, outcome }) => ({ p, outcome }))),
+            clubElo: score(withElo.map(({ r, outcome }) => ({ p: normalized(r.clubElo!), outcome }))),
+          }
+        : null,
     byLeague: group((r) => r.leagueCode, (r) => r.league),
     byModel: group((r) => `${r.model} ${r.modelVersion}`, (r) => `${r.model === "dixon-coles" ? "Dixon-Coles" : "Ratings"} v${r.modelVersion}`),
     reliability: reliability(scored.map(({ p, outcome }) => ({ p, outcome }))),

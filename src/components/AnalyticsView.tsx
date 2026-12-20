@@ -1,19 +1,19 @@
 "use client";
 
+import Link from "next/link";
 import { useMemo } from "react";
 import { ChartColumn } from "lucide-react";
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useMatches } from "../hooks/use-api";
 import { CATEGORY_META, CATEGORY_ORDER } from "../lib/categories";
 import { formatKickoff } from "../lib/format";
-import LiveTrackRecord from "./LiveTrackRecord";
 import ModelAccuracy from "./ModelAccuracy";
 import { Skeleton } from "./ui/Skeleton";
 import { EmptyState, ErrorState } from "./ui/States";
 
-const TIER_COLORS = { safe: "#34d399", value: "#38bdf8", risky: "#fbbf24", avoid: "#fb7185" } as const;
-const tooltipStyle = { background: "#0f172a", border: "1px solid #1e293b", borderRadius: 8, fontSize: 12 };
-const axisTick = { fill: "#64748b", fontSize: 11 };
+const TIER_COLORS = { safe: "#55ad82", value: "#7199c6", risky: "#fbbf24", avoid: "#fb7185" } as const;
+const tooltipStyle = { background: "#191917", border: "1px solid #2a2a27", borderRadius: 8, fontSize: 12 };
+const axisTick = { fill: "#77776f", fontSize: 11 };
 
 function Panel({ title, subtitle, children }: { title: string; subtitle: string; children: React.ReactNode }) {
   return (
@@ -74,10 +74,10 @@ export default function AnalyticsView() {
           <div className="h-60">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={tierData} margin={{ top: 5, right: 5, bottom: 0, left: -24 }}>
-                <CartesianGrid stroke="#1e293b" vertical={false} />
+                <CartesianGrid stroke="#2a2a27" vertical={false} />
                 <XAxis dataKey="tier" tick={axisTick} tickLine={false} axisLine={false} />
                 <YAxis allowDecimals={false} tick={axisTick} tickLine={false} axisLine={false} />
-                <Tooltip cursor={{ fill: "#1e293b55" }} contentStyle={tooltipStyle} />
+                <Tooltip cursor={{ fill: "#2a2a2755" }} contentStyle={tooltipStyle} />
                 <Bar dataKey="count" name="Fixtures" radius={[6, 6, 0, 0]}>
                   {tierData.map((d) => <Cell key={d.key} fill={TIER_COLORS[d.key]} />)}
                 </Bar>
@@ -90,11 +90,11 @@ export default function AnalyticsView() {
           <div className="h-60">
             <ResponsiveContainer width="100%" height="100%">
               <BarChart data={leagueData} layout="vertical" margin={{ top: 0, right: 12, bottom: 0, left: 8 }}>
-                <CartesianGrid stroke="#1e293b" horizontal={false} />
+                <CartesianGrid stroke="#2a2a27" horizontal={false} />
                 <XAxis type="number" domain={[0, 100]} tick={axisTick} tickLine={false} axisLine={false} unit="%" />
                 <YAxis type="category" dataKey="league" width={110} tick={axisTick} tickLine={false} axisLine={false} />
-                <Tooltip cursor={{ fill: "#1e293b55" }} contentStyle={tooltipStyle} />
-                <Bar dataKey="confidence" name="Avg. confidence" fill="#38bdf8" radius={[0, 6, 6, 0]} />
+                <Tooltip cursor={{ fill: "#2a2a2755" }} contentStyle={tooltipStyle} />
+                <Bar dataKey="confidence" name="Avg. confidence" fill="#7199c6" radius={[0, 6, 6, 0]} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -143,7 +143,10 @@ export default function AnalyticsView() {
         </Panel>
       </div>
 
-      <LiveTrackRecord />
+      <p className="text-xs text-slate-500">
+        Results of forecasts made before kickoff are on the{" "}
+        <Link href="/history" className="text-slate-300 underline underline-offset-2 hover:text-white">Track record</Link> page.
+      </p>
       <ModelAccuracy />
     </div>
   );

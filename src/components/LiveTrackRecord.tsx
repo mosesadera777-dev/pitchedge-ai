@@ -45,7 +45,7 @@ export default function LiveTrackRecord() {
       <div className="flex items-start gap-2">
         <Activity size={16} className="mt-0.5 text-emerald-300" />
         <div>
-          <h2 className="text-sm font-semibold text-white">Live track record (forecasts made before kickoff)</h2>
+          <h2 className="text-sm font-semibold text-white">Live forecasts</h2>
           <p className="text-[11px] text-slate-500">
             Every live prediction is logged before the match and graded from the official 90-minute score. These are real out-of-sample results, not a backtest.
           </p>
@@ -81,6 +81,17 @@ export default function LiveTrackRecord() {
                 <tbody>
                   <Row label="PitchEdge forecasts" s={data.overall} base={data.baseRate} strong />
                   {data.baseRate && <Row label="Naive 45/27/28 split" s={data.baseRate} />}
+                  {data.clubElo && (
+                    <>
+                      <tr>
+                        <td colSpan={5} className="pt-3 pb-1 text-[11px] text-slate-500">
+                          Against ClubElo (the {data.clubElo.model.n} matches both priced)
+                        </td>
+                      </tr>
+                      <Row label="PitchEdge" s={data.clubElo.model} base={data.clubElo.clubElo} />
+                      <Row label="ClubElo" s={data.clubElo.clubElo} />
+                    </>
+                  )}
                   <Groups title="By league" groups={data.byLeague} />
                   <Groups title="By model" groups={data.byModel} />
                 </tbody>
@@ -98,7 +109,10 @@ export default function LiveTrackRecord() {
                       </span>
                       <span className="shrink-0 text-slate-400">
                         1 {pct(r.probs.home)} · X {pct(r.probs.draw)} · 2 {pct(r.probs.away)} → <strong className="text-white">{r.score}</strong>{" "}
-                        <span className={r.hit ? "text-emerald-300" : "text-rose-300"}>{r.hit ? `✓ ${OUTCOME[r.outcome]}` : `✗ ${OUTCOME[r.outcome]}`}</span>
+                        <span className={r.hit ? "text-emerald-300" : "text-rose-300"}>
+                          {OUTCOME[r.outcome]} <span className="sr-only">{r.hit ? "(favourite won)" : "(favourite lost)"}</span>
+                          <span aria-hidden>{r.hit ? "✓" : "✗"}</span>
+                        </span>
                       </span>
                     </li>
                   ))}
@@ -109,7 +123,7 @@ export default function LiveTrackRecord() {
             <p className="text-[11px] leading-relaxed text-slate-500">
               {data.graded} graded since {new Date(data.since ?? data.generatedAt).toLocaleDateString()}
               {data.pending ? `, ${data.pending} waiting for results` : ""}. Lower log-loss and Brier are better; green means
-              better than the naive split. Small samples are noisy; judge after a few hundred matches. Postponed or cancelled
+              better than the comparison below it. Small samples are noisy; judge after a few hundred matches. Postponed or cancelled
               matches are excluded.
             </p>
           </div>
