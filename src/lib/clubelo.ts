@@ -17,6 +17,9 @@ const FAIL_KEY = "clubelo:fail:v1";
 const TTL = 6 * 3600;
 const STALE = 24 * 3600;
 const FAIL_TTL = 3600;
+/** ClubElo is a hobby site; when it doesn't answer at all, wait longer before retrying. */
+const OUTAGE_TTL = 6 * 3600;
+const TIMEOUT_MS = 5000;
 const DAY = 86_400_000;
 
 export interface Probs {
@@ -122,7 +125,7 @@ export async function getClubEloFixtures(deps: ClubEloDeps): Promise<ClubEloFixt
   if (await deps.cache.get(FAIL_KEY)) return (await deps.cache.get<ClubEloFixture[]>(CACHE_KEY))?.value ?? [];
   try {
     const { value } = await deps.cache.getOrLoad(CACHE_KEY, { ttlSeconds: TTL, staleSeconds: STALE }, async () => {
-      const res = await fetchImpl(CLUBELO_FIXTURES_URL, { headers: { Accept: "text/csv" }, signal: AbortSignal.timeout(8000) });
+      const res = await fetchImpl(CLUBELO_FIXTURES_URL, { headers: { Accept: "text/csv" }, signal: AbortSignal.timeout(TIMEOUT_MS) });
       if (!res.ok) throw new Error(`ClubElo HTTP ${res.status}`);
       const rows = parseClubEloFixtures(await res.text());
       if (!rows.length) throw new Error("ClubElo: no fixtures parsed");
@@ -130,8 +133,12 @@ export async function getClubEloFixtures(deps: ClubEloDeps): Promise<ClubEloFixt
     });
     return value;
   } catch (err) {
-    console.error("[clubelo] fixtures unavailable:", err);
-    await deps.cache.set(FAIL_KEY, true, FAIL_TTL, 0);
+    // Unreachable (timeout / network) is ClubElo's outage, not ours: log a warning (not
+    // forwarded to Sentry) and back off for longer. Bad responses stay errors.
+    const outage = err instanceof Error && (err.name === "TimeoutError" || err.name === "AbortError" || err instanceof TypeError);
+    if (outage) console.warn("[clubelo] unreachable, retrying in 6 h:", err.name);
+    else console.error("[clubelo] fixtures unavailable:", err);
+    await deps.cache.set(FAIL_KEY, true, outage ? OUTAGE_TTL : FAIL_TTL, 0);
     return [];
   }
 }
