@@ -5,7 +5,7 @@ import { runTelegramNotifications } from "@/src/lib/notify-service";
 import { rateLimit } from "@/src/lib/rate-limit";
 import { NO_STORE, clientIp, jsonError } from "@/src/lib/security";
 import { getSiteUrl } from "@/src/lib/site";
-import { getTelegramConfig } from "@/src/lib/telegram";
+import { getTelegramConfig, telegramConfigProblems } from "@/src/lib/telegram";
 
 /**
  * Scheduled Telegram posts, called by the GitHub Actions "notify" workflow with
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
 
   if (Number(request.headers.get("content-length") ?? 0) > 0) return jsonError(413, "This endpoint takes no request body.");
   const telegram = getTelegramConfig();
-  if (!telegram) return jsonError(503, "Telegram is not configured. Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID.");
+  if (!telegram) return jsonError(503, `Telegram is not configured: ${telegramConfigProblems().join("; ")}.`);
   if (!isDatabaseConfigured()) return jsonError(503, "Telegram posts need DATABASE_URL (to avoid duplicates).");
 
   try {

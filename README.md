@@ -516,7 +516,7 @@ makes it useful as a health check.
 | `GET /api/model/accuracy` | Walk-forward backtest per league: `{ source, leagues[{ code, name, summary: { n, model, modelRest, elo, baseline, baseRate, market?: { n, model, market } } }], pooled, decision: { xg, rest, elo, calibration }, reliability[], pending[] }`, where each score is `{ n, logLoss, brier, accuracy }`. Public, rate-limited. |
 | `GET /api/matches/news?id=fd-<id>` | Team news for a fixture on the match list: `{ status: "ok", news: { fixtureId, league, home, away, lineupsConfirmed, checkedAt } }` where each side is `{ team, absences[{ name, status: "out" \| "doubtful", reason, goals?, assists? }], lineup: { formation, coach, startXI[] } \| null }`, or `{ status: "unavailable", reason }`. Public, rate-limited, CDN-cached 5–30 min. |
 | `GET /api/model/track-record` | Live forward test: `{ configured, reason?, pending, graded, since, overall, baseRate, byLeague[], byModel[], reliability[], recent[] }`. Public, rate-limited, shared-cached 10 min. |
-| `POST /api/notify/telegram` | Scheduled Telegram posts. `Authorization: Bearer <CRON_SECRET>`, no body → `{ posted[], skipped[], failed[] }`. `401` bad secret, `503` not configured. |
+| `POST /api/notify/telegram` | Scheduled Telegram posts. `Authorization: Bearer <CRON_SECRET>`, no body → `{ posted[], skipped[], failed[], errors[] }` (`errors` holds Telegram's reasons, e.g. "chat not found"). `401` bad secret, `503` not configured (names the setting that is missing or malformed, never its value). |
 | `POST /api/client-error` | Browser error relay to Sentry: `{ name?, message, stack?, path?, digest? }`, same-origin, rate-limited, 8 KB max. Always `204`. |
 | `GET /api/health` | Service configuration (booleans only) and model version. |
 

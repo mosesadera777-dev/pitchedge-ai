@@ -3,7 +3,7 @@ import { getDb, isDatabaseConfigured } from "./db";
 import type { ArchivedSlip } from "./settlement";
 import { gradeArchivedSlips, toArchivedSlip, type Sql } from "./settlement-service";
 import { getSlips } from "./slips-service";
-import { getTelegramConfig, sendTelegram, slipMessage, slipResultMessage, type TelegramConfig } from "./telegram";
+import { TelegramError, getTelegramConfig, sendTelegram, slipMessage, slipResultMessage, type TelegramConfig } from "./telegram";
 
 /** Graded slips older than this are never announced (e.g. on first setup). */
 const RESULT_LOOKBACK_HOURS = 48;
@@ -24,6 +24,8 @@ export interface NotifySummary {
   posted: string[];
   skipped: string[];
   failed: string[];
+  /** Telegram's reason for each failed post (never contains the token). */
+  errors: string[];
 }
 
 /**
@@ -37,7 +39,7 @@ export async function runTelegramNotifications(deps: NotifyDeps): Promise<Notify
   if (!deps.sql && !isDatabaseConfigured()) throw new Error("Database is not configured");
   const sql = deps.sql ?? (getDb() as unknown as Sql);
   const now = deps.now ?? new Date();
-  const summary: NotifySummary = { posted: [], skipped: [], failed: [] };
+  const summary: NotifySummary = { posted: [], skipped: [], failed: [], errors: [] };
 
   const post = async (key: string, text: string) => {
     if (summary.posted.length + summary.failed.length >= MAX_POSTS_PER_RUN) {
@@ -53,6 +55,7 @@ export async function runTelegramNotifications(deps: NotifyDeps): Promise<Notify
       await sql`DELETE FROM notifications WHERE key = ${key}`;
       console.error("[telegram] post failed:", err);
       summary.failed.push(key);
+      if (err instanceof TelegramError && !summary.errors.includes(err.message)) summary.errors.push(err.message);
     }
   };
 
