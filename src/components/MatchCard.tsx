@@ -34,7 +34,6 @@ export default function MatchCard({ match, onSelect }: { match: FootballMatch; o
         type="button"
         onClick={() => onSelect(match)}
         className="group w-full rounded-2xl p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 sm:p-5"
-        aria-label={`${match.homeTeam} vs ${match.awayTeam}, ${meta.label}. View prediction breakdown.`}
       >
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <span className="truncate text-slate-400">
@@ -68,7 +67,8 @@ export default function MatchCard({ match, onSelect }: { match: FootballMatch; o
               <div className="text-[11px] text-slate-500">Confidence</div>
               <div className="text-sm font-semibold tabular-nums text-white">{match.confidence}%</div>
             </div>
-            <ChevronRight size={16} className="text-slate-600 transition group-hover:translate-x-0.5 group-hover:text-slate-300" />
+            <span className="sr-only">View breakdown</span>
+            <ChevronRight size={16} aria-hidden className="text-slate-500 transition group-hover:translate-x-0.5 group-hover:text-slate-300" />
           </div>
         </div>
       </button>

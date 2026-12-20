@@ -91,7 +91,7 @@ export default function EvEdgeCalculator({ match, compact = false }: { match: Fo
             maxLength={8}
             value={raw}
             onChange={(e) => setRaw(e.target.value)}
-            className="mt-1 w-24 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-white tabular-nums placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+            className="mt-1 w-24 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-sm text-white tabular-nums placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
           />
         </div>
       </div>

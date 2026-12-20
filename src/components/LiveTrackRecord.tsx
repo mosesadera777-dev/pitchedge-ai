@@ -67,7 +67,7 @@ export default function LiveTrackRecord() {
           </p>
         ) : (
           <div className="space-y-4">
-            <div className="overflow-x-auto">
+            <div className="overflow-x-auto rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60" tabIndex={0} role="region" aria-label="Live forecast scores by league">
               <table className="w-full min-w-[420px] text-xs tabular-nums">
                 <thead className="text-[11px] text-slate-500">
                   <tr className="border-b border-slate-800/80">

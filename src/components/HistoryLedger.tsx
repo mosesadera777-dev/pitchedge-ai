@@ -241,7 +241,7 @@ export default function HistoryLedger({ hideWhenEmpty = false }: { hideWhenEmpty
             </ul>
 
             {/* Desktop: table */}
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto md:block rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60" tabIndex={0} role="region" aria-label="Operator picks">
               <table className="w-full text-left text-xs">
                 <thead className="text-[11px] text-slate-500">
                   <tr className="border-b border-slate-800/80">
