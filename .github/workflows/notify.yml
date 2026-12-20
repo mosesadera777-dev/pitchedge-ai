@@ -30,6 +30,11 @@ jobs:
             echo "CRON_SECRET or SITE_URL is not set; skipping."
             exit 0
           fi
+          # Build/archive today's slips and grade finished ones in their own requests, so
+          # the notify call itself only reads the archive (Workers limit subrequests per call).
+          for path in api/slips api/slips/archive; do
+            curl -sS -o /dev/null -w "GET /$path: %{http_code}\n" --max-time 60 "${SITE_URL%/}/$path" || true
+          done
           status=$(curl -sS -o response.json -w '%{http_code}' --max-time 60 -X POST \
             -H "Authorization: Bearer $CRON_SECRET" "${SITE_URL%/}/api/notify/telegram")
           echo "HTTP $status"
