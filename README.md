@@ -24,7 +24,7 @@ the model's real hit rate is always visible.
 | **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. With a database, every live slip is **archived and auto-graded** — a public **Recent Graded Slips** section shows past slips with hit counts (e.g. `4/5 legs hit`), final scores and per-leg results. |
 | **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. With `THE_ODDS_API_KEY` set, **live 1X2 bookmaker odds** from The Odds API (top leagues and lower divisions) are de-vigged and blended in, and each leg shows its live market odds. Legs kicking off within 3 days get a team-news line (injuries; lineups near kickoff) with **KEY ABSENCE** / **LINEUPS IN** chips, and moved prices get a **MOVED** chip. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
-| **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles, plus the **live track record** (forecasts logged before kickoff and graded from official scores) and the walk-forward backtest. |
+| **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles, plus the **live track record** (forecasts logged before kickoff and graded from official scores) and the walk-forward backtest, benchmarked against bookmakers' **closing odds** (Football-Data.co.uk). |
 | **Track record** | Save picks to Postgres, settle them **automatically from official football-data.org full-time scores** (admin **Auto-Settle Finished Matches** button) or manually as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
 | **Admin auth** | Public read-only site; a password-protected admin session unlocks saving, settling and deleting picks. |
 | **SEO & sharing** | Per-page titles and descriptions, canonical URLs, OpenGraph / Twitter cards with a 1200×630 image, `robots.txt` and `sitemap.xml`. |
@@ -71,6 +71,7 @@ src/
     football-data.ts     typed API client: timeouts, error mapping, fetch-level revalidation (server-only)
     matches-service.ts   joins fixtures + tables → predictions; demo fallback (server-only)
     api-football.ts      API-Football client: quota guard, per-minute budget, negative caching
+    fdcouk.ts            Football-Data.co.uk CSVs: parser, de-vig, result join for xG and closing odds (pure, tested)
     edge-cache.ts        layered cache: memory → Cloudflare Cache API → optional KV, stale-if-error
     player-props.ts      per-90 shrinkage + Poisson projections, team-name matching (pure, tested)
     props-service.ts     joins fixtures + player stats → projections; demo fallback (server-only)
@@ -135,14 +136,28 @@ viewer's own timezone.
    chosen on the earlier part and kept only if it lowers held-out log-loss by ≥ 0.001, then isotonic calibration of
    that combined forecast is applied only if it lowers held-out log-loss by ≥ 0.002. The decision is cached for 24 h
    and shown on the Analytics page; until 300 backtest predictions exist, the plain Dixon-Coles forecast is used.
-9. **Reasons.** Each pick lists up to 3 goals-based reasons with the numbers behind them (expected goals,
+9. **Expected goals (v2.2).** For the eight Football-Data.co.uk leagues (PL, Championship, La Liga, Bundesliga,
+   Serie A, Ligue 1, Eredivisie, Primeira Liga) the season CSV
+   (`https://www.football-data.co.uk/mmz4281/{2627}/{E0}.csv`, free, no key) is joined to the football-data.org
+   results by score, date (±1 day, UK vs UTC) and fuzzy team names (each row used once; ambiguous rows skipped).
+   Its `HxG`/`AxG` columns let the attack/defence fit use (1−w)·goals + w·xG with w ∈ {0.3, 0.5, 0.7}; ρ is
+   still fitted on real scores. Because xG exists only for the current season, the weight gets its own time split
+   (earlier 70% / latest 30% of predictions that have xG, ≥ 100 held out) and is adopted only on a ≥ 0.001
+   log-loss gain; rest, Elo and calibration are then decided on top of it.
+10. **Market benchmark.** The same CSVs carry closing 1X2 odds (market average, else Pinnacle, else Bet365),
+   de-vigged proportionally. They are never a model input; the backtest reports the closing market's log-loss on
+   the same matches as the model (Analytics → "Market" column). On 2025/26–2026/27 data the market is clearly
+   sharper (pooled log-loss 0.984 vs 1.014), which is the honest bar to measure improvements against.
+11. **Reasons.** Each pick lists up to 3 goals-based reasons with the numbers behind them (expected goals,
    attack/defence multipliers, table, likeliest score), plus a rest line when one side is short of rest and an Elo
    line when Elo is blended in and rates one side 50+ points stronger.
 
 Results are cached for 12 hours (7 days stale); one `/api/matches` request loads at most 2 uncached leagues and the
 accuracy endpoint at most 3, so football-data.org's 10 requests/minute is respected. Backtests cost about 0.2–0.3 s of
 CPU per league (about 0.35 s with the v2.1 rest and Elo fits) and are cached for 24 hours (the Workers paid plan's CPU limit is comfortably above this; the free
-plan's 10 ms is not). This is goals-based expected goals, not shot-level xG.
+plan's 10 ms is not). Football-Data.co.uk CSVs are shared-cached for 12 hours (7 days stale; a failed fetch is
+not retried for an hour, and the model simply falls back to goals). With the xG variants a backtest costs about
+0.4–1.0 s of CPU per league.
 
 **Live track record (forward test).** With `DATABASE_URL` set, every live scheduled fixture's forecast is
 upserted into `forecast_log` after `/api/matches` responds (Next `after()`, at most one batch write per 20 minutes).
@@ -465,7 +480,7 @@ makes it useful as a health check.
 | `POST /api/auth/login` | `{ password }` → sets the session cookie. `401` wrong password, `429` rate-limited. |
 | `POST /api/auth/logout` | Clears the session cookie. |
 | `GET /api/auth/session` | `{ authenticated, authConfigured }` |
-| `GET /api/model/accuracy` | Walk-forward backtest per league: `{ source, leagues[{ code, name, summary: { n, model, modelRest, elo, baseline, baseRate } }], pooled, decision: { rest, elo, calibration }, reliability[], pending[] }`, where each score is `{ n, logLoss, brier, accuracy }`. Public, rate-limited. |
+| `GET /api/model/accuracy` | Walk-forward backtest per league: `{ source, leagues[{ code, name, summary: { n, model, modelRest, elo, baseline, baseRate, market?: { n, model, market } } }], pooled, decision: { xg, rest, elo, calibration }, reliability[], pending[] }`, where each score is `{ n, logLoss, brier, accuracy }`. Public, rate-limited. |
 | `GET /api/matches/news?id=fd-<id>` | Team news for a fixture on the match list: `{ status: "ok", news: { fixtureId, league, home, away, lineupsConfirmed, checkedAt } }` where each side is `{ team, absences[{ name, status: "out" \| "doubtful", reason, goals?, assists? }], lineup: { formation, coach, startXI[] } \| null }`, or `{ status: "unavailable", reason }`. Public, rate-limited, CDN-cached 5–30 min. |
 | `GET /api/model/track-record` | Live forward test: `{ configured, reason?, pending, graded, since, overall, baseRate, byLeague[], byModel[], reliability[], recent[] }`. Public, rate-limited, shared-cached 10 min. |
 | `GET /api/health` | Service configuration and model version. |
@@ -483,11 +498,11 @@ Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong co
   settled manually.
 - **Player props** use season-level leaderboards (about 20 players per board per league), so squad players outside
   the leaders aren't projected. They don't use lineups or injuries yet (team news is shown alongside the match).
-- The match model uses goals only (no shot-level xG) and is fitted per domestic league; cup and European games only
+- The match model uses xG only for the eight Football-Data.co.uk leagues and only from 2026/27 (goals elsewhere), and is fitted per domestic league; cup and European games only
   count towards rest days when they fall in the 7-day fixture window. Injuries and lineups are shown but not modelled:
   turning them into probability changes needs player-level ratings and labelled history. Team news depends on
-  API-Football covering the competition and on your plan including the current season. Roadmap: shot-level xG,
-  injury-adjusted strengths and a gradient-boosted layer only with a paid data feed and enough labelled history.
+  API-Football covering the competition and on your plan including the current season. The closing market still beats the model on the backtest. Roadmap: ClubElo
+  ratings as a feature (its API is HTTP-only), injury-adjusted strengths and a gradient-boosted layer only with a paid data feed and enough labelled history.
 
 ## License
 

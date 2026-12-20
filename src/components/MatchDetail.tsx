@@ -292,7 +292,12 @@ export default function MatchDetail({ match, onClose }: { match: FootballMatch; 
                   ))}
                 </p>
                 <p className="text-[10px] text-slate-500">
-                  Dixon-Coles scoreline model fitted on this season&apos;s results{match.scoreline.calibrated ? ", calibrated on its own backtest" : ""}. Goals-based, not shot-level xG.
+                  Dixon-Coles scoreline model fitted on this season&apos;s results
+                  {match.features?.xgWeight
+                    ? ` (strengths from ${Math.round((1 - match.features.xgWeight) * 100)}% goals / ${Math.round(match.features.xgWeight * 100)}% expected goals, Football-Data.co.uk)`
+                    : " (goals only)"}
+                  {match.features?.eloWeight ? `, blended ${Math.round(match.features.eloWeight * 100)}% with Elo` : ""}
+                  {match.scoreline.calibrated ? ", calibrated on its own backtest" : ""}.
                 </p>
               </div>
             )}

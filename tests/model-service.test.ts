@@ -157,6 +157,10 @@ describe("accuracy report", () => {
     expect(report.pending).toContain("La Liga"); // 403 in this fake plan
     expect(report.reliability.some((b) => b.n > 0)).toBe(true);
     expect(report.decision.calibration.reason).toBeTruthy();
+    // Football-Data.co.uk answers 403 in this fake: no xG, no market, no failure.
+    expect(report.decision.xg).toMatchObject({ weight: 0 });
+    expect(pl.summary.market).toBeUndefined();
+    expect(calls.some((c) => c.includes("/mmz4281/"))).toBe(true);
   });
 
   it("is upfront without live data", async () => {

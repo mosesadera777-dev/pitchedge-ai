@@ -40,6 +40,10 @@ export interface BacktestRecord {
   baseline: Probs;
   /** Home/draw/away frequencies of the training data (the naive reference). */
   baseRate: Probs;
+  /** Dixon-Coles fitted on goals blended with xG, per xG weight (when the training data has xG). */
+  xg?: Record<string, { model: Probs; modelRest: Probs }>;
+  /** De-vigged bookmaker closing odds (benchmark only, never an input). */
+  market?: Probs;
 }
 
 export interface Scores {
@@ -57,6 +61,8 @@ export interface BacktestSummary {
   baseRate: Scores;
   elo: Scores;
   modelRest: Scores;
+  /** Model vs bookmakers' closing odds on the matches that have them. */
+  market?: { n: number; model: Scores; market: Scores };
 }
 
 export const outcomeOf = (r: Pick<MatchResult, "homeGoals" | "awayGoals">): Outcome =>
@@ -98,6 +104,19 @@ export function summarize(records: BacktestRecord[]): BacktestSummary {
     baseRate: pick((r) => r.baseRate),
     elo: pick((r) => r.elo),
     modelRest: pick((r) => r.modelRest),
+    ...marketComparison(records),
+  };
+}
+
+function marketComparison(records: BacktestRecord[]): Pick<BacktestSummary, "market"> {
+  const priced = records.filter((r): r is BacktestRecord & { market: Probs } => Boolean(r.market));
+  if (priced.length === 0) return {};
+  return {
+    market: {
+      n: priced.length,
+      model: score(priced.map((r) => ({ p: r.model, outcome: r.outcome }))),
+      market: score(priced.map((r) => ({ p: r.market, outcome: r.outcome }))),
+    },
   };
 }
 
@@ -145,9 +164,17 @@ export interface BacktestOptions {
   halfLifeDays?: number;
   /** Both teams need at least this many prior games to be scored (default 3). */
   minTeamGames?: number;
+  /** xG weights to backtest when the training data has xG (default XG_WEIGHTS). */
+  xgWeights?: number[];
 }
 
-export function walkForward(results: MatchResult[], opts: BacktestOptions = {}): BacktestRecord[] {
+/** Candidate weights of xG in the strength fit (0 = goals only). */
+export const XG_WEIGHTS = [0.3, 0.5, 0.7];
+/** Training matches with xG needed before xG variants are fitted. */
+export const MIN_XG_TRAIN = 40;
+
+export function walkForward(results: Array<MatchResult & { market?: Probs }>, opts: BacktestOptions = {}): BacktestRecord[] {
+  const xgWeights = opts.xgWeights ?? XG_WEIGHTS;
   const minTrain = opts.minTrain ?? 80;
   const step = (opts.stepDays ?? 7) * 86_400_000;
   const minTeam = opts.minTeamGames ?? 3;
@@ -176,6 +203,13 @@ export function walkForward(results: MatchResult[], opts: BacktestOptions = {}):
       if (fit) {
         const restF = fitRestFactors(fit, train);
         const link = fitEloLink(trainIdx.map((i) => elo[i]));
+        const hasXg = train.filter((r) => typeof r.homeXg === "number" && typeof r.awayXg === "number").length >= MIN_XG_TRAIN;
+        const xgFits = hasXg
+          ? xgWeights.flatMap((w) => {
+              const f = fitDixonColes(train, { asOf, halfLifeDays: opts.halfLifeDays, minMatches: minTrain, xgWeight: w });
+              return f ? [{ w, f, restF: fitRestFactors(f, train) }] : [];
+            })
+          : [];
         for (const [j, r] of test.entries()) {
           const i = testIdx[j];
           const h = table.get(r.homeId);
@@ -185,6 +219,16 @@ export function walkForward(results: MatchResult[], opts: BacktestOptions = {}):
           const xg = expectedGoals(fit, r.homeId, r.awayId);
           if (!pred || !xg) continue;
           const rested = applyRest(xg, rest[i].homeRest, rest[i].awayRest, restF);
+          const variants: NonNullable<BacktestRecord["xg"]> = {};
+          for (const v of xgFits) {
+            const g = expectedGoals(v.f, r.homeId, r.awayId);
+            if (!g) continue;
+            const gr = applyRest(g, rest[i].homeRest, rest[i].awayRest, v.restF);
+            variants[String(v.w)] = {
+              model: scorelineProbabilities(g.home, g.away, v.f.rho).probs,
+              modelRest: scorelineProbabilities(gr.home, gr.away, v.f.rho).probs,
+            };
+          }
           records.push({
             date: r.date,
             outcome: outcomeOf(r),
@@ -193,6 +237,8 @@ export function walkForward(results: MatchResult[], opts: BacktestOptions = {}):
             elo: eloProbs(elo[i].diff, link),
             baseline: probabilitiesFromDelta(teamRating(h) - teamRating(a) + HOME_ADVANTAGE),
             baseRate: base,
+            ...(Object.keys(variants).length ? { xg: variants } : {}),
+            ...(r.market ? { market: r.market } : {}),
           });
         }
       }
@@ -293,6 +339,8 @@ export interface CalibrationDecision {
 
 /** What the production model uses, each part adopted only if it helped on held-out data. */
 export interface ModelDecision {
+  /** Weight of xG in the strength fit (0 = goals only). Optional for decisions cached before v2.2. */
+  xg?: { weight: number; holdout: Holdout | null; reason: string };
   rest: { adopted: boolean; holdout: Holdout | null; reason: string };
   elo: { weight: number; holdout: Holdout | null; reason: string };
   calibration: CalibrationDecision;
@@ -311,14 +359,21 @@ export function blend(a: Probs, b: Probs, wB: number): Probs {
 }
 
 export const NO_DECISION: ModelDecision = {
+  xg: { weight: 0, holdout: null, reason: "no backtest yet" },
   rest: { adopted: false, holdout: null, reason: "no backtest yet" },
   elo: { weight: 0, holdout: null, reason: "no backtest yet" },
   calibration: { adopted: false, holdout: null, calibration: null, reason: "no backtest yet" },
 };
 
 /** The production forecast for a backtest record under a decision (before calibration). */
-export function combined(r: BacktestRecord, d: Pick<ModelDecision, "rest" | "elo">): Probs {
-  return blend(d.rest.adopted ? r.modelRest : r.model, r.elo, d.elo.weight);
+/** Goals-only or xG-informed Dixon-Coles for a record, as the decision chose. */
+export function baseModel(r: BacktestRecord, xgWeight: number): { model: Probs; modelRest: Probs } {
+  return (xgWeight > 0 && r.xg?.[String(xgWeight)]) || { model: r.model, modelRest: r.modelRest };
+}
+
+export function combined(r: BacktestRecord, d: Pick<ModelDecision, "rest" | "elo" | "xg">): Probs {
+  const b = baseModel(r, d.xg?.weight ?? 0);
+  return blend(d.rest.adopted ? b.modelRest : b.model, r.elo, d.elo.weight);
 }
 
 export function finalForecast(r: BacktestRecord, d: ModelDecision): Probs {
@@ -328,14 +383,46 @@ export function finalForecast(r: BacktestRecord, d: ModelDecision): Probs {
 
 const ll = (rs: BacktestRecord[], f: (r: BacktestRecord) => Probs) => score(rs.map((r) => ({ p: f(r), outcome: r.outcome }))).logLoss;
 
+/** Held-out predictions with xG variants needed before xG can be adopted. */
+export const MIN_XG_HOLDOUT = 100;
+
+/**
+ * xG weight: chosen on the earlier 70% of the records that have xG variants and verified on
+ * their most recent 30% (xG usually exists for the current season only, so it gets its own
+ * time split).
+ */
+export function decideXg(records: BacktestRecord[]): NonNullable<ModelDecision["xg"]> {
+  const withXg = records.filter((r) => r.xg && Object.keys(r.xg).length).sort((a, b) => a.date.localeCompare(b.date));
+  const cut = Math.floor(withXg.length * 0.7);
+  const train = withXg.slice(0, cut);
+  const test = withXg.slice(cut);
+  if (test.length < MIN_XG_HOLDOUT) {
+    return { weight: 0, holdout: null, reason: `needs ${Math.ceil(MIN_XG_HOLDOUT / 0.3)}+ predictions with xG (have ${withXg.length})` };
+  }
+  const weights = [0, ...new Set(withXg.flatMap((r) => Object.keys(r.xg!).map(Number)))];
+  const lossOn = (rs: BacktestRecord[], w: number) => ll(rs, (r) => baseModel(r, w).model);
+  const w = weights.reduce((best, cand) => (lossOn(train, cand) < lossOn(train, best) ? cand : best), 0);
+  const without = lossOn(test, 0);
+  const withW = lossOn(test, w);
+  const adopted = w > 0 && without - withW >= MIN_FEATURE_GAIN;
+  return {
+    weight: adopted ? w : 0,
+    holdout: { n: test.length, without, with: withW },
+    reason: w === 0 ? "xG did not help on the earlier matches" : adopted ? `fitted on ${Math.round((1 - w) * 100)}% goals / ${Math.round(w * 100)}% xG, improved held-out log-loss` : "did not improve held-out log-loss",
+  };
+}
+
 /**
  * Decides, on a strict time split (earlier 70% to choose, most recent 30% to verify):
- * 1. the short-rest adjustment; 2. the Elo blend weight; 3. isotonic calibration.
+ * 0. the xG weight (on its own split); 1. the short-rest adjustment; 2. the Elo blend
+ * weight; 3. isotonic calibration.
  */
 export function decideModel(records: BacktestRecord[]): ModelDecision {
+  const xgDecision = decideXg(records);
   if (records.length < MIN_CALIBRATION_RECORDS) {
     const reason = `needs ${MIN_CALIBRATION_RECORDS}+ backtest predictions (have ${records.length})`;
     return {
+      xg: xgDecision,
       rest: { adopted: false, holdout: null, reason },
       elo: { weight: 0, holdout: null, reason },
       calibration: { adopted: false, holdout: null, calibration: null, reason },
@@ -346,16 +433,17 @@ export function decideModel(records: BacktestRecord[]): ModelDecision {
   const train = sorted.slice(0, cut);
   const test = sorted.slice(cut);
 
-  // 1. Rest.
-  const restWithout = ll(test, (r) => r.model);
-  const restWith = ll(test, (r) => r.modelRest);
+  // 1. Rest, on top of the chosen goals/xG base.
+  const xw = xgDecision.weight;
+  const restWithout = ll(test, (r) => baseModel(r, xw).model);
+  const restWith = ll(test, (r) => baseModel(r, xw).modelRest);
   const restAdopted = restWithout - restWith >= MIN_FEATURE_GAIN;
   const rest = {
     adopted: restAdopted,
     holdout: { n: test.length, without: restWithout, with: restWith },
     reason: restAdopted ? "improved held-out log-loss" : "did not improve held-out log-loss",
   };
-  const base = (r: BacktestRecord) => (restAdopted ? r.modelRest : r.model);
+  const base = (r: BacktestRecord) => (restAdopted ? baseModel(r, xw).modelRest : baseModel(r, xw).model);
 
   // 2. Elo weight: chosen on the earlier 70%, verified on the recent 30%.
   const w = ELO_WEIGHTS.reduce((best, cand) => (ll(train, (r) => blend(base(r), r.elo, cand)) < ll(train, (r) => blend(base(r), r.elo, best)) ? cand : best), 0);
@@ -381,7 +469,7 @@ export function decideModel(records: BacktestRecord[]): ModelDecision {
     calibration: calAdopted ? fitCalibration(asModel(sorted)) : null,
     reason: calAdopted ? "improved held-out log-loss" : "did not improve held-out log-loss",
   };
-  return { rest, elo, calibration };
+  return { xg: xgDecision, rest, elo, calibration };
 }
 
 /** Reliability table: predicted probability of the favourite vs how often it happened. */

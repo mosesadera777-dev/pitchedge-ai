@@ -26,6 +26,9 @@ export interface MatchResult {
   awayId: number;
   homeGoals: number;
   awayGoals: number;
+  /** Expected goals (shot quality), when known. Used only with a positive xgWeight. */
+  homeXg?: number;
+  awayXg?: number;
 }
 
 export interface DixonColesFit {
@@ -100,11 +103,20 @@ function rhoBounds(lambda: number, mu: number): [number, number] {
  */
 export function fitDixonColes(
   results: MatchResult[],
-  opts: { asOf: Date; halfLifeDays?: number; minMatches?: number }
+  opts: { asOf: Date; halfLifeDays?: number; minMatches?: number; xgWeight?: number }
 ): DixonColesFit | null {
   const halfLifeDays = opts.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
+  const a = Math.min(1, Math.max(0, opts.xgWeight ?? 0));
+  const okXg = (v: number | undefined): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+  // Strengths are fitted on goals blended with xG where xG is known (xgWeight a); the
+  // low-score correction ρ always uses the actual scores.
   const data = results
-    .map((r) => ({ ...r, w: timeWeight(r.date, opts.asOf, halfLifeDays) }))
+    .map((r) => ({
+      ...r,
+      w: timeWeight(r.date, opts.asOf, halfLifeDays),
+      th: a > 0 && okXg(r.homeXg) && okXg(r.awayXg) ? (1 - a) * r.homeGoals + a * r.homeXg : r.homeGoals,
+      ta: a > 0 && okXg(r.homeXg) && okXg(r.awayXg) ? (1 - a) * r.awayGoals + a * r.awayXg : r.awayGoals,
+    }))
     .filter((r) => r.w > 0 && Number.isFinite(r.homeGoals) && Number.isFinite(r.awayGoals) && r.homeGoals >= 0 && r.awayGoals >= 0);
   if (data.length < (opts.minMatches ?? 30)) return null;
 
@@ -112,8 +124,8 @@ export function fitDixonColes(
   const attack = new Map<number, number>(teams.map((t) => [t, 1]));
   const defence = new Map<number, number>(teams.map((t) => [t, 1]));
   const W = data.reduce((s, r) => s + r.w, 0);
-  const homeGoals = data.reduce((s, r) => s + r.w * r.homeGoals, 0);
-  const awayGoals = data.reduce((s, r) => s + r.w * r.awayGoals, 0);
+  const homeGoals = data.reduce((s, r) => s + r.w * r.th, 0);
+  const awayGoals = data.reduce((s, r) => s + r.w * r.ta, 0);
   let scale = Math.max(0.2, awayGoals / W);
   let home = Math.max(0.5, homeGoals / Math.max(1e-9, awayGoals));
   const avgPerTeam = (homeGoals + awayGoals) / (2 * W);
@@ -129,9 +141,9 @@ export function fitDixonColes(
     const num = new Map<number, number>(teams.map((t) => [t, PRIOR_GAMES * avgPerTeam]));
     const den = new Map<number, number>(teams.map((t) => [t, PRIOR_GAMES * avgPerTeam]));
     for (const r of data) {
-      num.set(r.homeId, num.get(r.homeId)! + r.w * r.homeGoals);
+      num.set(r.homeId, num.get(r.homeId)! + r.w * r.th);
       den.set(r.homeId, den.get(r.homeId)! + r.w * scale * home * defence.get(r.awayId)!);
-      num.set(r.awayId, num.get(r.awayId)! + r.w * r.awayGoals);
+      num.set(r.awayId, num.get(r.awayId)! + r.w * r.ta);
       den.set(r.awayId, den.get(r.awayId)! + r.w * scale * defence.get(r.homeId)!);
     }
     for (const t of teams) attack.set(t, num.get(t)! / den.get(t)!);
@@ -140,9 +152,9 @@ export function fitDixonColes(
     const cn = new Map<number, number>(teams.map((t) => [t, PRIOR_GAMES * avgPerTeam]));
     const cd = new Map<number, number>(teams.map((t) => [t, PRIOR_GAMES * avgPerTeam]));
     for (const r of data) {
-      cn.set(r.awayId, cn.get(r.awayId)! + r.w * r.homeGoals);
+      cn.set(r.awayId, cn.get(r.awayId)! + r.w * r.th);
       cd.set(r.awayId, cd.get(r.awayId)! + r.w * scale * home * attack.get(r.homeId)!);
-      cn.set(r.homeId, cn.get(r.homeId)! + r.w * r.awayGoals);
+      cn.set(r.homeId, cn.get(r.homeId)! + r.w * r.ta);
       cd.set(r.homeId, cd.get(r.homeId)! + r.w * scale * attack.get(r.awayId)!);
     }
     for (const t of teams) defence.set(t, cn.get(t)! / cd.get(t)!);
