@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useMemo, useState } from "react";
-import { CalendarDays, Gauge, Search, SearchX, ShieldCheck, Target, TriangleAlert } from "lucide-react";
+import { CalendarDays, Search, SearchX, TriangleAlert } from "lucide-react";
 import { useMatches } from "../hooks/use-api";
 import { getMatchCounts } from "../lib/analytics";
 import { CATEGORY_META, CATEGORY_ORDER } from "../lib/categories";
@@ -86,10 +86,10 @@ export default function Dashboard() {
       )}
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatsCard loading={loading} title="Fixtures analysed" value={counts.total} description="Next 7 days" icon={<CalendarDays size={15} />} accent="slate" />
-        <StatsCard loading={loading} title="Strong signals" value={counts.safe} description={CATEGORY_META.safe.description} icon={<ShieldCheck size={15} />} />
-        <StatsCard loading={loading} title="Avg. confidence" value={`${avgConfidence}%`} description="Model certainty, not hit rate" icon={<Gauge size={15} />} accent="sky" />
-        <StatsCard loading={loading} title="No-edge games" value={counts.avoid} description="Flagged as too close to call" icon={<Target size={15} />} accent="rose" />
+        <StatsCard loading={loading} title="Fixtures analysed" value={counts.total} description="Next 7 days" />
+        <StatsCard loading={loading} title="Strong signals" value={counts.safe} description={CATEGORY_META.safe.description} />
+        <StatsCard loading={loading} title="Avg. confidence" value={`${avgConfidence}%`} description="Model certainty, not hit rate" />
+        <StatsCard loading={loading} title="No-edge games" value={counts.avoid} description="Flagged as too close to call" />
       </div>
 
       <div className="space-y-3 rounded-2xl border border-slate-800/80 bg-slate-900/40 p-3 sm:p-4">
@@ -188,7 +188,7 @@ export default function Dashboard() {
         <div className="space-y-8">
           {groupByDay(filtered).map(([day, dayMatches]) => (
             <section key={day} aria-label={relativeDayLabel(dayMatches[0].kickoff)}>
-              <h2 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-300">
                 {relativeDayLabel(dayMatches[0].kickoff)}
                 <span className="rounded-full bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">{dayMatches.length}</span>
               </h2>

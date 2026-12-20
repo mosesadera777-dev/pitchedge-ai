@@ -1,12 +1,12 @@
-# PitchEdge AI
+# PitchEdge
 
 **Transparent football match predictions with a verifiable track record.**
 
-PitchEdge AI turns public league data into home / draw / away probabilities, a confidence score and a
+PitchEdge turns public league data into home / draw / away probabilities, a confidence score and a
 plain-English breakdown of the factors behind every prediction. Picks can be tracked and settled so
 the model's real hit rate is always visible.
 
-> **Disclaimer.** PitchEdge AI predictions are statistical estimates for informational and educational
+> **Disclaimer.** PitchEdge predictions are statistical estimates for informational and educational
 > purposes only. They are not guarantees of any outcome and are not financial or betting advice.
 > If you choose to gamble, you must be of legal age in your jurisdiction and only stake what you can
 > afford to lose ([BeGambleAware](https://www.begambleaware.org) · [NCPG](https://www.ncpgambling.org)).
@@ -19,7 +19,7 @@ the model's real hit rate is always visible.
 | --- | --- |
 | **Fixtures dashboard** | Upcoming 7-day fixtures grouped by local day, with search, league, date and signal-tier filters. |
 | **Prediction breakdown** | Probability split, model pick, confidence, expected goals, fair odds, key factors, form and season trends side by side. Within 3 days of kickoff, a **Team news** panel lists injuries and suspensions (with season goals/assists for leaderboard players) and, about 30 minutes before kickoff, the confirmed starting XIs (API-Football). |
-| **+EV edge calculator** | On every fixture card and in the match drawer, **Compare Bookmaker Odds (+EV Edge)**: pick an outcome (model pick, home, draw or away), type decimal odds such as `2.15`, and instantly see the bookmaker's implied probability, PitchEdge AI's calibrated probability, the edge in points and a **+EV / −EV** badge (plus fair odds and a quarter-Kelly stake in the drawer). Runs entirely in the browser — no API calls. |
+| **+EV edge calculator** | On every fixture card and in the match drawer, **Compare with bookmaker odds**: pick an outcome (model pick, home, draw or away), type decimal odds such as `2.15`, and instantly see the bookmaker's implied probability, PitchEdge's calibrated probability, the edge in points and a **+EV / −EV** badge (plus fair odds and a quarter-Kelly stake in the drawer). Runs entirely in the browser — no API calls. |
 | **Player props** | Anytime goalscorer, 1+ shot on target, assist and card probabilities with expected minutes and season form for every upcoming fixture — live from API-Football when `API_FOOTBALL_KEY` is set. |
 | **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. With a database, every live slip is **archived and auto-graded** — a public **Recent Graded Slips** section shows past slips with hit counts (e.g. `4/5 legs hit`), final scores and per-leg results. |
 | **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. With `THE_ODDS_API_KEY` set, **live 1X2 bookmaker odds** from The Odds API (top leagues and lower divisions) are de-vigged and blended in, and each leg shows its live market odds. Legs kicking off within 3 days get a team-news line (injuries; lineups near kickoff) with **KEY ABSENCE** / **LINEUPS IN** chips, and moved prices get a **MOVED** chip. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |

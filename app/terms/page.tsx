@@ -6,7 +6,7 @@ import { pageMetadata } from "@/src/lib/site";
 
 export const metadata: Metadata = pageMetadata({
   title: "Terms of Use",
-  description: "The terms for using PitchEdge AI: informational statistics only, no betting advice, no warranties, and responsible use.",
+  description: "The terms for using PitchEdge: informational statistics only, no betting advice, no warranties, and responsible use.",
   path: "/terms",
 });
 
@@ -15,13 +15,13 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of Use"
-      intro="By using PitchEdge AI you agree to these terms. If you do not agree, please do not use the site."
+      intro="By using PitchEdge you agree to these terms. If you do not agree, please do not use the site."
     >
       <LegalSection title="1. Informational use only">
         <p>{DISCLAIMER_TEXT}</p>
         <p>
           Nothing on this site is an offer, solicitation or recommendation to place a bet or make any financial
-          decision. PitchEdge AI is not a bookmaker, does not accept wagers and is not affiliated with any betting
+          decision. PitchEdge is not a bookmaker, does not accept wagers and is not affiliated with any betting
           operator, league or club.
         </p>
       </LegalSection>
@@ -45,7 +45,7 @@ export default function TermsPage() {
 
       <LegalSection title="4. Limitation of liability">
         <p>
-          To the fullest extent permitted by law, the operator of PitchEdge AI is not liable for any loss or damage —
+          To the fullest extent permitted by law, the operator of PitchEdge is not liable for any loss or damage —
           including betting or financial losses — arising from your use of, or reliance on, the site or its content.
         </p>
       </LegalSection>

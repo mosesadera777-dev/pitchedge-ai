@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { Check, ClipboardCopy, Download, Info, LoaderCircle, Sparkles, Trophy, Wand2 } from "lucide-react";
+import { CalendarDays, Check, ClipboardCopy, Download, Info, LoaderCircle, Trophy } from "lucide-react";
 import { ApiError, fetchJson } from "../hooks/use-api";
 import { useCopy } from "../hooks/use-copy";
 import { useDataMode } from "../hooks/use-preferences";
@@ -11,6 +11,7 @@ import {
   MAX_JACKPOT_LEGS,
   parseJackpotText,
   type AnalyzeResponse,
+  BADGE_LABEL,
   type JackpotBadge,
   type JackpotLeg,
   type Outcome,
@@ -113,7 +114,7 @@ function LegCard({ leg }: { leg: JackpotLeg }) {
         </div>
         <div className="flex shrink-0 items-center gap-2 text-right">
           <div>
-            <div className="text-[10px] uppercase tracking-wider text-slate-500">Final pick</div>
+            <div className="text-[11px] text-slate-500">Final pick</div>
             <div className="max-w-[9rem] truncate text-xs font-semibold text-white">
               {leg.source === "none" ? "Placeholder" : leg.pick === "X" ? "Draw" : `${leg.pickLabel} win`}
             </div>
@@ -130,7 +131,7 @@ function LegCard({ leg }: { leg: JackpotLeg }) {
       </div>
       {leg.source === "none" ? (
         <p className="rounded-md bg-slate-950/60 px-2.5 py-1.5 text-[11px] text-amber-300/90 ring-1 ring-inset ring-amber-500/20">
-          Not priced — no team data or market odds found. Add 1X2 odds to this line to analyse it.
+          Not priced: no team data or market odds found. Add 1X2 odds to this line to analyse it.
         </p>
       ) : (
         <OutcomeBar leg={leg} />
@@ -176,13 +177,13 @@ function LegCard({ leg }: { leg: JackpotLeg }) {
           Confidence <strong className={confidenceTone(leg.confidence)}>{leg.confidence}</strong>/100
         </span>
         {leg.badges.map((b) => (
-          <span key={b} className={`rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide ring-1 ring-inset ${BADGE_STYLE[b]}`}>
-            {b}
+          <span key={b} className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ring-1 ring-inset ${BADGE_STYLE[b]}`}>
+            {BADGE_LABEL[b]}
           </span>
         ))}
       </div>
       <div>
-        <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">
+        <div className="text-[11px] text-slate-500">
           Edge{leg.pickRule === "market" ? " · market check" : leg.pickRule === "draw" ? " · draw catch" : ""}
         </div>
         <ul className="mt-0.5 space-y-0.5 text-[11px] leading-relaxed text-slate-300">
@@ -215,7 +216,7 @@ function Summary({ result }: { result: AnalyzeResponse }) {
   };
   const stat = (label: string, value: string, tone = "text-white") => (
     <div className="rounded-lg bg-slate-950/60 px-3 py-2">
-      <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="text-[11px] text-slate-500">{label}</div>
       <div className={`text-sm font-semibold tabular-nums ${tone}`}>{value}</div>
     </div>
   );
@@ -306,7 +307,7 @@ export default function JackpotsView({ turnstileSiteKey = null }: { turnstileSit
       return;
     }
     if (needsHuman && !humanVerified && !humanToken) {
-      setError("Checking you're human — this takes a second. Try again in a moment.");
+      setError("Running a quick bot check. Try again in a moment.");
       return;
     }
     setBusy("analyze");
@@ -375,7 +376,7 @@ export default function JackpotsView({ turnstileSiteKey = null }: { turnstileSit
               disabled={busy !== null}
               className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700 disabled:opacity-60"
             >
-              {busy === "slate" ? <LoaderCircle size={14} className="animate-spin" /> : <Wand2 size={14} />} Auto-load weekend slate
+              {busy === "slate" ? <LoaderCircle size={14} className="animate-spin" /> : <CalendarDays size={14} />} Load this weekend
             </button>
           </div>
         </div>
@@ -397,7 +398,7 @@ export default function JackpotsView({ turnstileSiteKey = null }: { turnstileSit
             rows={9}
             maxLength={4000}
             spellCheck={false}
-            placeholder={"One fixture per line — paste straight from your operator:\n1. Arsenal vs Chelsea\n2. Inter - Milan 1.95 3.40 4.10   ← optional 1X2 odds\n3. Lyon v Nice"}
+            placeholder={"One fixture per line, as listed by your operator:\n1. Arsenal vs Chelsea\n2. Inter - Milan 1.95 3.40 4.10   ← optional 1X2 odds\n3. Lyon v Nice"}
             className={`${inputCls} font-mono text-xs leading-relaxed`}
           />
           {parsed.errors.length > 0 && (
@@ -411,11 +412,10 @@ export default function JackpotsView({ turnstileSiteKey = null }: { turnstileSit
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="max-w-xl text-[11px] text-slate-500">
-            Every match gets exactly one pick — <strong className="text-slate-300">1</strong> home win,{" "}
-            <strong className="text-slate-300">X</strong> draw or <strong className="text-slate-300">2</strong> away win — the
-            sharpest single call from real team data (tables, home/away records, form, head-to-head, lower leagues
-            too) blended with live bookmaker 1X2 odds. Heavy market favourites are never opposed blind, and tight,
-            low-scoring games are flagged as draws.
+            One pick per match (<strong className="text-slate-300">1</strong> home,{" "}
+            <strong className="text-slate-300">X</strong> draw, <strong className="text-slate-300">2</strong> away), based on
+            league tables, home and away records, form and head-to-head, blended with bookmaker 1X2 odds where available.
+            Strong market favourites are not opposed without evidence, and tight, low-scoring games lean to the draw.
           </p>
           <button
             type="button"
@@ -423,7 +423,7 @@ export default function JackpotsView({ turnstileSiteKey = null }: { turnstileSit
             disabled={busy !== null}
             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-60"
           >
-            {busy === "analyze" ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />} Analyze jackpot
+            {busy === "analyze" ? <LoaderCircle size={15} className="animate-spin" /> : null} Analyse
           </button>
         </div>
         {needsHuman && turnstileSiteKey ? <TurnstileWidget ref={turnstileRef} siteKey={turnstileSiteKey} onToken={setHumanToken} /> : null}
@@ -445,12 +445,12 @@ export default function JackpotsView({ turnstileSiteKey = null }: { turnstileSit
         <div className="flex items-start gap-3 rounded-2xl border border-dashed border-slate-800 bg-slate-900/30 px-5 py-6 text-xs leading-relaxed text-slate-400">
           <Trophy size={18} className="mt-0.5 shrink-0 text-slate-500" />
           <p>
-            Paste your operator&apos;s fixture list or auto-load a weekend slate, then analyze. Each match gets one final
-            pick (<strong className="text-white">1</strong>, <strong className="text-white">X</strong> or{" "}
-            <strong className="text-white">2</strong>) with its 1X2 probabilities, a confidence score and the key reason it
-            beats the other two outcomes. Legs are flagged <strong className="text-emerald-300">ANCHOR</strong>,{" "}
-            <strong className="text-slate-200">DRAW WATCH</strong>, <strong className="text-rose-300">UPSET ALERT</strong> or{" "}
-            <strong className="text-amber-300">LOW DATA</strong>.
+            Paste the fixture list from your operator, or load this weekend&apos;s matches. Each match gets a pick
+            (<strong className="text-white">1</strong>, <strong className="text-white">X</strong> or{" "}
+            <strong className="text-white">2</strong>), its 1X2 probabilities, a confidence score and the main reason for
+            the pick. Matches can be marked <strong className="text-emerald-300">Banker</strong>,{" "}
+            <strong className="text-slate-200">Draw risk</strong>, <strong className="text-rose-300">Upset risk</strong> or{" "}
+            <strong className="text-amber-300">Thin data</strong>.
           </p>
         </div>
       )}

@@ -1,12 +1,12 @@
 import type { Metadata, Viewport } from "next";
-import { Inter } from "next/font/google";
+import { IBM_Plex_Sans } from "next/font/google";
 import { headers } from "next/headers";
 import AppShell from "@/src/components/AppShell";
 import { CF_BEACON_SRC } from "@/src/lib/csp";
 import { getSiteUrl, OG_IMAGE, SITE_DESCRIPTION, SITE_NAME, SITE_TAGLINE, webAnalyticsToken } from "@/src/lib/site";
 import "./globals.css";
 
-const inter = Inter({ subsets: ["latin"], display: "swap", variable: "--font-inter" });
+const plex = IBM_Plex_Sans({ subsets: ["latin"], weight: ["400", "500", "600", "700"], display: "swap", variable: "--font-plex" });
 
 export async function generateMetadata(): Promise<Metadata> {
   const siteUrl = await getSiteUrl();
@@ -34,7 +34,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export const viewport: Viewport = {
-  themeColor: "#020617",
+  themeColor: "#0e0e0d",
   colorScheme: "dark",
   width: "device-width",
   initialScale: 1,
@@ -47,7 +47,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   // Optional, cookieless Cloudflare Web Analytics (page views only; no personal data).
   const beaconToken = webAnalyticsToken();
   return (
-    <html lang="en" className={`dark ${inter.variable}`}>
+    <html lang="en" className={`dark ${plex.variable}`}>
       <body className="min-h-screen bg-slate-950 font-sans text-slate-100 antialiased">
         <AppShell>{children}</AppShell>
         {beaconToken ? (

@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 
-export const SITE_NAME = "PitchEdge AI";
+export const SITE_NAME = "PitchEdge";
 export const SITE_TAGLINE = "Football analytics";
 export const SITE_DESCRIPTION =
   "Transparent football match probabilities, player prop projections and a verifiable model track record for Europe's top five leagues.";
-export const OG_IMAGE = { url: "/og.png", width: 1200, height: 630, alt: "PitchEdge AI — transparent football analytics" };
+export const OG_IMAGE = { url: "/og.png", width: 1200, height: 630, alt: "PitchEdge: football probabilities and a public track record" };
 
 /** Public, indexable routes (used for the sitemap). */
 export const PUBLIC_ROUTES: Array<{ path: string; changeFrequency: "hourly" | "daily" | "weekly" | "monthly"; priority: number }> = [

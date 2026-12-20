@@ -28,7 +28,7 @@ function Groups({ title, groups }: { title: string; groups: LiveTrackRecordGroup
   return (
     <>
       <tr>
-        <td colSpan={5} className="pt-3 pb-1 text-[10px] font-medium uppercase tracking-wider text-slate-500">{title}</td>
+        <td colSpan={5} className="pt-3 pb-1 text-[11px] text-slate-500">{title}</td>
       </tr>
       {groups.map((g) => (
         <Row key={g.key} label={g.label} s={g.scores} />
@@ -47,7 +47,7 @@ export default function LiveTrackRecord() {
         <div>
           <h2 className="text-sm font-semibold text-white">Live track record (forecasts made before kickoff)</h2>
           <p className="text-[11px] text-slate-500">
-            Every live prediction is logged before the match and graded from the official 90-minute score — real out-of-sample results, not a backtest.
+            Every live prediction is logged before the match and graded from the official 90-minute score. These are real out-of-sample results, not a backtest.
           </p>
         </div>
       </div>
@@ -63,7 +63,7 @@ export default function LiveTrackRecord() {
           <p className="text-xs text-slate-400">{data.reason}</p>
         ) : !data.overall ? (
           <p className="text-xs text-slate-400">
-            Logging has started{data.pending ? ` — ${data.pending} forecast${data.pending === 1 ? "" : "s"} waiting for results` : ""}. Scores appear here once matches finish.
+            Logging has started{data.pending ? `; ${data.pending} forecast${data.pending === 1 ? "" : "s"} waiting for results` : ""}. Scores appear here once matches finish.
           </p>
         ) : (
           <div className="space-y-4">
@@ -89,7 +89,7 @@ export default function LiveTrackRecord() {
 
             {data.recent.length > 0 && (
               <div>
-                <div className="text-[10px] font-medium uppercase tracking-wider text-slate-500">Latest graded</div>
+                <div className="text-[11px] text-slate-500">Latest graded</div>
                 <ul className="mt-1.5 divide-y divide-slate-800/60 text-[11px] tabular-nums">
                   {data.recent.slice(0, 8).map((r) => (
                     <li key={r.matchId} className="flex items-center justify-between gap-3 py-1.5">
@@ -109,7 +109,7 @@ export default function LiveTrackRecord() {
             <p className="text-[11px] leading-relaxed text-slate-500">
               {data.graded} graded since {new Date(data.since ?? data.generatedAt).toLocaleDateString()}
               {data.pending ? `, ${data.pending} waiting for results` : ""}. Lower log-loss and Brier are better; green means
-              better than the naive split. Small samples are noisy — judge after a few hundred matches. Postponed or cancelled
+              better than the naive split. Small samples are noisy; judge after a few hundred matches. Postponed or cancelled
               matches are excluded.
             </p>
           </div>

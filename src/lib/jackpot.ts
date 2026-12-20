@@ -22,6 +22,14 @@ import { newsLine, type TeamNews } from "./team-news";
 
 export type Outcome = "1" | "X" | "2";
 export type JackpotBadge = "ANCHOR" | "DRAW WATCH" | "UPSET ALERT" | "LOW DATA";
+
+/** Plain-language names shown to people (the codes stay stable in the API). */
+export const BADGE_LABEL: Record<JackpotBadge, string> = {
+  ANCHOR: "Banker",
+  "DRAW WATCH": "Draw risk",
+  "UPSET ALERT": "Upset risk",
+  "LOW DATA": "Thin data",
+};
 /** Why the pick was chosen: top probability, the market-favourite guard, or draw catching. */
 export type PickRule = "top" | "market" | "draw";
 /**
@@ -372,13 +380,13 @@ export function parseJackpotText(text: string): { fixtures: ParsedFixture[]; err
 
 /* ---------------- Export ---------------- */
 
-export function formatJackpotTicket(operator: string, analysis: JackpotAnalysis, siteName = "PitchEdge AI"): string {
+export function formatJackpotTicket(operator: string, analysis: JackpotAnalysis, siteName = "PitchEdge"): string {
   const s = analysis.summary;
   const pctTxt = (v: number) => `${(v * 100).toFixed(v < 0.01 ? 3 : 1)}%`;
   const lines = [`${siteName} — ${operator || "Jackpot"} picks (${s.legs} legs, single line)`, ""];
   for (const l of analysis.legs) {
     const p = l.probs;
-    const tag = l.badges.length ? ` [${l.badges.join(", ")}]` : "";
+    const tag = l.badges.length ? ` [${l.badges.map((b) => BADGE_LABEL[b]).join(", ")}]` : "";
     const split = l.source === "none" ? "not priced" : `1 ${Math.round(p.home * 100)}% | X ${Math.round(p.draw * 100)}% | 2 ${Math.round(p.away * 100)}%`;
     const odds = l.marketOdds ? ` · odds ${l.marketOdds.home.toFixed(2)}/${l.marketOdds.draw.toFixed(2)}/${l.marketOdds.away.toFixed(2)}` : "";
     lines.push(

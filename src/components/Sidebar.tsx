@@ -9,10 +9,10 @@ export const NAV_ITEMS = [
   { href: "/", label: "Fixtures", icon: LayoutDashboard },
   { href: "/standings", label: "Standings", icon: Table2 },
   { href: "/analytics", label: "Analytics", icon: ChartColumn },
-  { href: "/players", label: "Player Props", icon: Users },
+  { href: "/players", label: "Player props", icon: Users },
   { href: "/betslips", label: "Betslips", icon: Ticket },
-  { href: "/jackpots", label: "Jackpot Analyzer", icon: Trophy },
-  { href: "/history", label: "Track Record", icon: History },
+  { href: "/jackpots", label: "Jackpots", icon: Trophy },
+  { href: "/history", label: "Track record", icon: History },
   { href: "/settings", label: "Settings", icon: Settings },
 ] as const;
 
@@ -24,7 +24,18 @@ export function pageTitle(pathname: string): string {
     "/terms": "Terms of Use",
   };
   if (extra[pathname]) return extra[pathname];
-  return NAV_ITEMS.find((n) => n.href === pathname)?.label ?? "PitchEdge AI";
+  return NAV_ITEMS.find((n) => n.href === pathname)?.label ?? "PitchEdge";
+}
+
+/** A plain pitch outline: halfway line and centre circle. */
+function BrandMark() {
+  return (
+    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden className="shrink-0 text-emerald-400">
+      <rect x="1.5" y="5.5" width="27" height="19" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      <line x1="15" y1="5.5" x2="15" y2="24.5" stroke="currentColor" strokeWidth="1.6" />
+      <circle cx="15" cy="15" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
+    </svg>
+  );
 }
 
 interface SidebarProps {
@@ -64,14 +75,10 @@ export default function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
       >
         <div className="flex items-center justify-between px-2 pb-6">
           <Link href="/" onClick={onCloseMobile} className="flex items-center gap-3">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-emerald-400 to-emerald-600 text-base font-black text-slate-950 shadow-lg shadow-emerald-500/20">
-              P
-            </div>
+            <BrandMark />
             <div className="leading-tight">
-              <div className="text-sm font-bold text-white">PitchEdge AI</div>
-              <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-emerald-400/90">
-                Football analytics
-              </div>
+              <div className="text-[15px] font-semibold tracking-tight text-white">PitchEdge</div>
+              <div className="text-[11px] text-slate-500">Football probabilities</div>
             </div>
           </Link>
           <button
@@ -95,11 +102,11 @@ export default function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
                 aria-current={active ? "page" : undefined}
                 className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
                   active
-                    ? "bg-emerald-500/10 text-emerald-300 ring-1 ring-inset ring-emerald-500/20"
+                    ? "bg-slate-800/70 text-white"
                     : "text-slate-400 hover:bg-slate-900 hover:text-slate-100"
                 }`}
               >
-                <Icon size={17} />
+                <Icon size={16} className={active ? "text-emerald-400" : undefined} />
                 {label}
               </Link>
             );

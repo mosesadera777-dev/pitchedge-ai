@@ -5,7 +5,7 @@ import HistoryLedger from "@/src/components/HistoryLedger";
 export const metadata: Metadata = pageMetadata({
   title: "Track record",
   description:
-    "Every tracked PitchEdge AI pick with its settled result, hit rate and units — a transparent, verifiable model record.",
+    "Every tracked PitchEdge pick with its settled result, hit rate and units.",
   path: "/history",
 });
 

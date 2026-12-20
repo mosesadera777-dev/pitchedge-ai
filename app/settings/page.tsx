@@ -5,7 +5,7 @@ import SettingsView from "@/src/components/SettingsView";
 export const metadata: Metadata = {
   ...pageMetadata({
     title: "Settings",
-    description: "Data sources, service status and display preferences for PitchEdge AI.",
+    description: "Data sources, service status and display preferences for PitchEdge.",
     path: "/settings",
   }),
   // Per-browser preferences: useful to visitors, not to search results.

@@ -6,7 +6,7 @@ import { pageMetadata } from "@/src/lib/site";
 export const metadata: Metadata = pageMetadata({
   title: "Methodology",
   description:
-    "How PitchEdge AI turns league tables and player statistics into match probabilities, confidence scores and player prop projections — and where the model falls short.",
+    "How PitchEdge turns league tables and player statistics into match probabilities, confidence scores and player prop projections, and where the model falls short.",
   path: "/methodology",
 });
 
@@ -14,7 +14,7 @@ export default function MethodologyPage() {
   return (
     <LegalPage
       title="Methodology"
-      intro="PitchEdge AI is a transparent statistical model, not a tipster. This page explains exactly what it does, the data it uses and its limits."
+      intro="PitchEdge is a transparent statistical model, not a tipster. This page explains exactly what it does, the data it uses and its limits."
     >
       <LegalSection title="Data sources">
         <ul>
@@ -65,13 +65,13 @@ export default function MethodologyPage() {
           on the earlier 70%. What is currently in use is shown on the Analytics page.
         </p>
         <p>
-          <strong>Team news.</strong> From three days before kickoff, the match view and Jackpot Analyzer list
+          <strong>Team news.</strong> From three days before kickoff, the match view and jackpot tool list
           injuries and suspensions from API-Football and, about 30 minutes before kickoff, the confirmed lineups. This
           is shown for context only; the probabilities don&apos;t adjust for absences, because we don&apos;t have the
           player-level history needed to measure how much each absence is worth.
         </p>
         <p>
-          <strong>Odds movement.</strong> In the Jackpot Analyzer, when the live bookmaker consensus has moved by five
+          <strong>Odds movement.</strong> In the jackpot tool, when the live bookmaker consensus has moved by five
           points or more since we first saw a match, the leg is marked &quot;MOVED&quot;. This is a prompt to check team
           news; it does not change the probabilities or the pick.
         </p>
@@ -85,7 +85,7 @@ export default function MethodologyPage() {
         <p>
           <strong>Confidence</strong> (10–90) measures how decisive the split is, discounted when teams have played
           few games or a table is missing. <strong>Tiers</strong> group fixtures by that signal: Strong signal, Lean,
-          Volatile and No edge. <strong>Fair odds</strong> are simply 100 ÷ the model probability — a price is only
+          Volatile and No edge. <strong>Fair odds</strong> are simply 100 ÷ the model probability; a price is only
           interesting if it is higher than the fair odds.
         </p>
       </LegalSection>
@@ -96,7 +96,7 @@ export default function MethodologyPage() {
           <li>Expected minutes come from average minutes per appearance, discounted for players who don&apos;t start regularly.</li>
           <li>Rates are scaled by the team&apos;s expected goals in that fixture relative to its season average, and card rates by the referee&apos;s average where known.</li>
           <li>&ldquo;At least one&rdquo; probabilities use a Poisson model: P = 1 − e<sup>−λ</sup>, capped at 80% (95% for shots on target). Regular penalty takers receive a small boost.</li>
-          <li>Lineups, injuries, suspensions and tactical changes are <strong>not</strong> known in advance — always check team news.</li>
+          <li>Lineups, injuries, suspensions and tactical changes are <strong>not</strong> known in advance, so always check team news.</li>
         </ul>
       </LegalSection>
 
@@ -115,8 +115,8 @@ export default function MethodologyPage() {
           <li>Live 1X2 odds come from The Odds API for top leagues and lower divisions (Championship, League One and Two, Segunda División, Belgian First Division and others when active). Each bookmaker&apos;s prices are converted to probabilities (1/odds, normalised to remove the margin) and averaged, then blended 60/40 with the team model when three or more bookmakers price the game. Odds are cached for 45 minutes.</li>
           <li>Team data comes from football-data.org league tables (top five leagues plus Eredivisie, Primeira Liga, Championship and Brasileirão) and, for any other league (lower divisions, Romania, Belgium, the French National and more), from API-Football: league position, points per game, goals scored and conceded, home-only and away-only records, last-5 form and up to 10 head-to-head meetings.</li>
           <li>Probabilities use the same rating curve as the match model, with venue records weighted 35% when a team has played at least 4 home (or away) games, head-to-head blended in at up to 15%, ratings from different leagues shrunk by 30%, and 30% of the split from a Poisson scoreline model on goals scored and conceded. Pasted odds take priority over live odds and are blended 50/50 with the model.</li>
-          <li>Confidence (1–100) combines how far the pick is ahead of the other two outcomes with the quality of the data behind it. When neither team nor any odds can be found, the leg is shown as <strong>not priced</strong> (LOW DATA) with the reason — no generic numbers are presented as analysis.</li>
-          <li><strong>ANCHOR</strong>: pick ≥ 60% with solid data. <strong>DRAW WATCH</strong>: draw ≥ 29%, or evenly matched sides. <strong>UPSET ALERT</strong>: favourite under 50% with an underdog ≥ 27%, or model and market disagree. The tool also shows the chance of N, N−1, N−2 and N−3 correct.</li>
+          <li>Confidence (1–100) combines how far the pick is ahead of the other two outcomes with the quality of the data behind it. When neither team nor any odds can be found, the leg is shown as <strong>not priced</strong> (marked Thin data) with the reason. No generic numbers are presented as analysis.</li>
+          <li><strong>Banker</strong>: pick ≥ 60% with solid data. <strong>Draw risk</strong>: draw ≥ 29%, or evenly matched sides. <strong>Upset risk</strong>: favourite under 50% with an underdog ≥ 27%, or model and market disagree. The tool also shows the chance of N, N−1, N−2 and N−3 correct.</li>
         </ul>
       </LegalSection>
 

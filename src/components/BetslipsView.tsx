@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ClipboardCopy, Info, ShieldCheck, Ticket } from "lucide-react";
+import { Check, ClipboardCopy, Info, Ticket } from "lucide-react";
 import { useSlips } from "../hooks/use-api";
 import { useCopy } from "../hooks/use-copy";
 import { formatKickoff } from "../lib/format";
@@ -62,20 +62,19 @@ function LegRow({ leg, index }: { leg: SlipLeg; index: number }) {
 function Metric({ label, value, tone = "text-white" }: { label: string; value: string; tone?: string }) {
   return (
     <div className="rounded-lg bg-slate-950/60 px-3 py-2">
-      <div className="text-[10px] uppercase tracking-wider text-slate-500">{label}</div>
+      <div className="text-[11px] text-slate-500">{label}</div>
       <div className={`text-sm font-semibold tabular-nums ${tone}`}>{value}</div>
     </div>
   );
 }
 
-function SlipCard({ slip, icon, accent }: { slip: Slip & { generatedAt: string }; icon: React.ReactNode; accent: string }) {
+function SlipCard({ slip }: { slip: Slip & { generatedAt: string } }) {
   const { copy, state } = useCopy();
   const generated = new Date(slip.generatedAt);
   return (
     <section className="flex flex-col overflow-hidden rounded-2xl border border-slate-800/80 bg-slate-900/40" aria-label={slip.title}>
       <header className="flex items-start justify-between gap-3 border-b border-slate-800/80 px-4 py-4 sm:px-5">
         <div className="flex items-start gap-3">
-          <div className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${accent}`}>{icon}</div>
           <div>
             <h2 className="text-sm font-semibold text-white">{slip.title}</h2>
             <p className="text-[11px] text-slate-500">
@@ -92,7 +91,7 @@ function SlipCard({ slip, icon, accent }: { slip: Slip & { generatedAt: string }
           aria-live="polite"
         >
           {state === "copied" ? <Check size={13} className="text-emerald-300" /> : <ClipboardCopy size={13} />}
-          {state === "copied" ? "Copied" : state === "error" ? "Copy failed" : "Copy Slip"}
+          {state === "copied" ? "Copied" : state === "error" ? "Copy failed" : "Copy"}
         </button>
       </header>
 
@@ -161,13 +160,13 @@ export default function BetslipsView() {
             </p>
           )}
           <div className="grid items-start gap-4 lg:grid-cols-2">
-            <SlipCard slip={data.daily} icon={<Ticket size={17} />} accent="bg-emerald-500/15 text-emerald-300" />
-            <SlipCard slip={data.weekly} icon={<ShieldCheck size={17} />} accent="bg-sky-500/15 text-sky-300" />
+            <SlipCard slip={data.daily} />
+            <SlipCard slip={data.weekly} />
           </div>
           <p className="text-[11px] leading-relaxed text-slate-500">
             How it works: every fixture is priced across 1X2, double chance, draw no bet, over 1.5 and under 3.5 goals from
             the calibrated match model (totals via a Poisson model on expected goals). Each fixture contributes its best
-            risk-adjusted market — probability weighted by model confidence and data quality, with a minimum fair price.
+            risk-adjusted market: probability weighted by model confidence and data quality, with a minimum fair price.
             Slips are frozen per UTC day and ISO week, so everyone sees the same selections.
           </p>
         </>

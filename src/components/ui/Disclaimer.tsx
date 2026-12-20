@@ -2,7 +2,7 @@ import Link from "next/link";
 import { Info } from "lucide-react";
 
 export const DISCLAIMER_TEXT =
-  "PitchEdge AI predictions are statistical estimates generated from public league data for informational and educational purposes only. They are not guarantees of any outcome and are not financial or betting advice. Football is unpredictable — past model performance does not indicate future results.";
+  "PitchEdge predictions are statistical estimates generated from public league data for informational and educational purposes only. They are not guarantees of any outcome and are not financial or betting advice. Football is unpredictable — past model performance does not indicate future results.";
 
 export function DisclaimerFooter() {
   return (
@@ -30,7 +30,7 @@ export function InlineDisclaimer({ className = "" }: { className?: string }) {
     <p className={`flex gap-2 text-[11px] leading-relaxed text-slate-500 ${className}`}>
       <Info size={13} className="mt-0.5 shrink-0" />
       <span>
-        Model estimate for information only — not a guaranteed outcome or betting advice.
+        Model estimate for information only. Not a guaranteed outcome or betting advice.
       </span>
     </p>
   );

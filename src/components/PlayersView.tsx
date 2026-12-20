@@ -119,7 +119,7 @@ export default function PlayersView() {
           ) : (
             <p>
               <span className="font-semibold">Demo props.</span> Players are synthetic role profiles (e.g. &ldquo;MCI Striker&rdquo;)
-              run through the same projection maths — not real squads.
+              run through the same projection maths. Not real squads.
             </p>
           )}
           {data?.reason && <p className="text-[11px] opacity-80">{data.reason}</p>}
@@ -193,7 +193,7 @@ export default function PlayersView() {
             <h2 className="text-sm font-semibold text-white">{activeMarket.label}</h2>
             <p className="text-[11px] text-slate-500">{activeMarket.hint}</p>
           </header>
-          <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_auto] gap-x-3 border-b border-slate-800/60 px-4 py-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 sm:grid">
+          <div className="hidden grid-cols-[minmax(0,1.6fr)_minmax(0,1.3fr)_minmax(0,1.2fr)_auto] gap-x-3 border-b border-slate-800/60 px-4 py-2 text-[11px] text-slate-500 sm:grid">
             <span>Player</span>
             <span>Fixture</span>
             <span>Season form &amp; minutes</span>
@@ -221,7 +221,7 @@ export default function PlayersView() {
       <p className="text-[11px] leading-relaxed text-slate-500">
         Projections combine each player&apos;s per-90 rates (shrunk toward positional averages), expected minutes from
         season usage, the team&apos;s expected goals in the fixture and, for cards, the referee&apos;s average. Lineups,
-        injuries and suspensions are not known in advance — check team news before relying on any projection.
+        injuries and suspensions are not known in advance, so check team news before relying on any projection.
       </p>
     </div>
   );
