@@ -34,7 +34,18 @@ export class NotifyRunError extends Error {
    */
   get transport(): string | undefined {
     const message = this.cause instanceof Error ? this.cause.message : "";
-    if (/^Error connecting to database/.test(message)) return "connection failed";
+    if (/^Error connecting to database/.test(message)) {
+      // The network error underneath (e.g. "TypeError: Network connection lost."): no SQL,
+      // but redact hosts and anything URL- or secret-shaped to be safe.
+      const source = (this.cause as { sourceError?: unknown }).sourceError;
+      const detail = source instanceof Error ? `${source.name}: ${source.message}` : "";
+      const safe = detail
+        .replace(/[a-z]+:\/\/\S+/gi, "[url]")
+        .replace(/\b[a-z0-9-]+(\.[a-z0-9-]+)+\.(tech|com|net|io|dev|cloud)\b/gi, "[host]")
+        .replace(/\b(password|token|key|secret)\S*/gi, "[redacted]")
+        .slice(0, 120);
+      return safe ? `connection failed (${safe})` : "connection failed";
+    }
     const status = message.match(/^Server error \(HTTP status (\d{3})\)/)?.[1];
     return status ? `HTTP ${status}` : undefined;
   }
@@ -84,7 +95,16 @@ async function run(deps: NotifyDeps, step: (stage: string) => void): Promise<Not
       return;
     }
     step("claiming a post in the notifications table");
-    const claimed = await sql`INSERT INTO notifications (key) VALUES (${key}) ON CONFLICT (key) DO NOTHING RETURNING key`;
+    const claim = () => sql`INSERT INTO notifications (key) VALUES (${key}) ON CONFLICT (key) DO NOTHING RETURNING key`;
+    let claimed;
+    try {
+      claimed = await claim();
+    } catch (err) {
+      // One retry for a dropped connection (the statement is idempotent).
+      if (!(err instanceof Error && /^Error connecting to database/.test(err.message))) throw err;
+      await new Promise((r) => setTimeout(r, 500));
+      claimed = await claim();
+    }
     if (claimed.length === 0) return; // already posted
     step("sending to Telegram");
     try {

@@ -465,6 +465,12 @@ describe("Telegram posts", () => {
     expect(err.message).not.toContain("secret_stuff");
     expect(new NotifyRunError("x", new Error('Server error (HTTP status 507): {"msg":"secret"}')).transport).toBe("HTTP 507");
     expect(new NotifyRunError("x", new Error("Error connecting to database: TypeError: fetch failed")).transport).toBe("connection failed");
+    const dropped = Object.assign(new Error("Error connecting to database: x"), {
+      sourceError: new TypeError("Network connection lost to ep-cool-1.eu-central-1.aws.neon.tech with password=hunter2 https://ep.neon.tech/sql"),
+    });
+    const t = new NotifyRunError("x", dropped).transport!;
+    expect(t).toMatch(/^connection failed \(TypeError: Network connection lost to \[host\]/);
+    expect(t).not.toMatch(/hunter2|neon\.tech|https/);
     expect(new NotifyRunError("x", new Error("syntax error at or near")).transport).toBeUndefined();
   });
 
