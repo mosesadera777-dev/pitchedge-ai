@@ -13,7 +13,7 @@ import { CLUBELO_FIXTURES_URL, findClubElo, getClubEloFixtures, parseClubEloFixt
 import { buildCsp } from "@/src/lib/csp";
 import { getDemoMatches } from "@/src/lib/demo-data";
 import { createLayeredCache, memoryLayer } from "@/src/lib/edge-cache";
-import { MAX_POSTS_PER_RUN, runTelegramNotifications } from "@/src/lib/notify-service";
+import { MAX_POSTS_PER_RUN, NotifyRunError, runTelegramNotifications } from "@/src/lib/notify-service";
 import { resetRateLimits } from "@/src/lib/rate-limit";
 import { buildEnvelope, parseDsn, resetSentryDedupe, scrub, sendToSentry } from "@/src/lib/sentry";
 import type { Sql } from "@/src/lib/settlement-service";
@@ -442,6 +442,25 @@ describe("Telegram posts", () => {
     });
     expect(summary.posted).toHaveLength(MAX_POSTS_PER_RUN);
     expect(summary.skipped).toContain("slips (not live data)");
+  });
+
+  it("names the failing step and database code, never the message", async () => {
+    const boom = Object.assign(new Error("relation \"secret_stuff\" does not exist"), { code: "42501" });
+    const sql = (async (strings: TemplateStringsArray) => {
+      if (strings.join("?").includes("FROM slip_snapshots")) throw boom;
+      return [];
+    }) as unknown as Sql;
+    const err = await runTelegramNotifications({
+      sql,
+      telegram: { token: TG_TOKEN, chatId: "@pitchedge_tips" },
+      siteUrl: "https://pitchedge.test",
+      now: NOW,
+      grade: async () => ({ checked: 0, graded: 0 }),
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(NotifyRunError);
+    expect(err.stage).toBe("reading graded slips");
+    expect(err.dbCode).toBe("42501");
+    expect(err.message).not.toContain("secret_stuff");
   });
 
   it("guards the cron endpoint with CRON_SECRET", async () => {
