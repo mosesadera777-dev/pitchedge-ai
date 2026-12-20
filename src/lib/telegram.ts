@@ -15,11 +15,40 @@ const TOKEN_RE = /^\d{5,15}:[A-Za-z0-9_-]{30,64}$/;
 const CHAT_RE = /^(@[A-Za-z][A-Za-z0-9_]{4,31}|-?\d{5,20})$/;
 export const TELEGRAM_MAX = 4096;
 
+const unquote = (v: string | undefined) => v?.trim().replace(/^(["'])(.*)\1$/, "$2").trim() ?? "";
+
+/** Accepts the bare token, or one pasted with a "bot" prefix or as part of an API URL. */
+export function normalizeBotToken(raw: string | undefined): string | null {
+  const v = unquote(raw);
+  const m = v.match(/(?:^|\/|bot)(\d{5,15}:[A-Za-z0-9_-]{30,64})(?:\/|$)/);
+  const token = m ? m[1] : v;
+  return TOKEN_RE.test(token) ? token : null;
+}
+
+/** Accepts "@channel", "channel", "t.me/channel" links or a numeric id ("-100…"). */
+export function normalizeChatId(raw: string | undefined): string | null {
+  const v = unquote(raw).replace(/^https?:\/\//i, "").replace(/^(?:www\.)?(?:t|telegram)\.me\//i, "").replace(/\/+$/, "");
+  if (/^-?\d{5,20}$/.test(v)) return v;
+  const name = v.startsWith("@") ? v : `@${v}`;
+  return CHAT_RE.test(name) ? name : null;
+}
+
+/** Which Telegram settings are missing or malformed (names only, never values). */
+export function telegramConfigProblems(): string[] {
+  const problems: string[] = [];
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chat = process.env.TELEGRAM_CHAT_ID;
+  if (!token?.trim()) problems.push("TELEGRAM_BOT_TOKEN is not set");
+  else if (!normalizeBotToken(token)) problems.push("TELEGRAM_BOT_TOKEN is not a bot token (expected 123456789:ABC…, as @BotFather gives it)");
+  if (!chat?.trim()) problems.push("TELEGRAM_CHAT_ID is not set");
+  else if (!normalizeChatId(chat)) problems.push("TELEGRAM_CHAT_ID is not a channel (@name) or numeric chat id (e.g. -1001234567890)");
+  return problems;
+}
+
 export function getTelegramConfig(): TelegramConfig | null {
-  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
-  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
-  if (!token || !chatId || !TOKEN_RE.test(token) || !CHAT_RE.test(chatId)) return null;
-  return { token, chatId };
+  const token = normalizeBotToken(process.env.TELEGRAM_BOT_TOKEN);
+  const chatId = normalizeChatId(process.env.TELEGRAM_CHAT_ID);
+  return token && chatId ? { token, chatId } : null;
 }
 
 export const escapeHtml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

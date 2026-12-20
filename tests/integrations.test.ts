@@ -20,7 +20,7 @@ import type { Sql } from "@/src/lib/settlement-service";
 import { webAnalyticsToken } from "@/src/lib/site";
 import { buildDailySlip, buildWeeklySlip } from "@/src/lib/slips";
 import { parseDayFixtures } from "@/src/lib/team-news";
-import { getTelegramConfig, sendTelegram, slipMessage, slipResultMessage, TelegramError } from "@/src/lib/telegram";
+import { getTelegramConfig, telegramConfigProblems, sendTelegram, slipMessage, slipResultMessage, TelegramError } from "@/src/lib/telegram";
 import { HUMAN_COOKIE, createHumanPass, verifyHumanPass } from "@/src/lib/turnstile";
 import { cleanCity, countryCode, describeCode, getKickoffWeather, pickHour, pickPlace, weatherFlags } from "@/src/lib/weather";
 
@@ -361,6 +361,22 @@ describe("Telegram posts", () => {
     expect(getTelegramConfig()).toBeNull();
   });
 
+  it("accepts common ways of pasting the token and chat id, and names what is wrong", () => {
+    process.env.TELEGRAM_BOT_TOKEN = ` "bot${TG_TOKEN}" `;
+    process.env.TELEGRAM_CHAT_ID = "https://t.me/pitchedge_tips/";
+    expect(getTelegramConfig()).toEqual({ token: TG_TOKEN, chatId: "@pitchedge_tips" });
+    process.env.TELEGRAM_BOT_TOKEN = `https://api.telegram.org/bot${TG_TOKEN}/getMe`;
+    process.env.TELEGRAM_CHAT_ID = "pitchedge_tips";
+    expect(getTelegramConfig()).toEqual({ token: TG_TOKEN, chatId: "@pitchedge_tips" });
+    expect(telegramConfigProblems()).toEqual([]);
+    process.env.TELEGRAM_CHAT_ID = "my channel!";
+    process.env.TELEGRAM_BOT_TOKEN = "12345";
+    const problems = telegramConfigProblems();
+    expect(problems.join(" ")).toMatch(/TELEGRAM_BOT_TOKEN is not a bot token/);
+    expect(problems.join(" ")).toMatch(/TELEGRAM_CHAT_ID is not a channel/);
+    expect(problems.join(" ")).not.toContain("my channel");
+  });
+
   it("formats slips and results as escaped HTML with the disclaimer", () => {
     const msg = slipMessage(daily, "https://pitchedge.test");
     expect(msg).toContain(`<b>${daily.title}</b>`);
@@ -403,6 +419,7 @@ describe("Telegram posts", () => {
     expect(first.failed).toEqual(["result:daily:2026-12-19"]);
     expect(first.posted).toEqual([`slip:daily:${daily.key}`, `slip:weekly:${weekly.key}`]);
     expect(sent.has("result:daily:2026-12-19")).toBe(false); // released for a retry
+    expect(first.errors).toEqual(["Telegram HTTP 429: flood"]);
 
     fail = false;
     const second = await runTelegramNotifications(deps);
@@ -436,7 +453,7 @@ describe("Telegram posts", () => {
     expect((await call(`Bearer ${"d".repeat(40)}`)).status).toBe(401);
     const noTelegram = await call(`Bearer ${"c".repeat(40)}`);
     expect(noTelegram.status).toBe(503);
-    expect((await noTelegram.json()).error).toMatch(/TELEGRAM_BOT_TOKEN/);
+    expect((await noTelegram.json()).error).toMatch(/TELEGRAM_BOT_TOKEN is not set; TELEGRAM_CHAT_ID is not set/);
     process.env.TELEGRAM_BOT_TOKEN = TG_TOKEN;
     process.env.TELEGRAM_CHAT_ID = "@pitchedge_tips";
     const noDb = await call(`Bearer ${"c".repeat(40)}`);

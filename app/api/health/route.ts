@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { MODEL_VERSION } from "@/src/lib/prediction";
+import { getTelegramConfig } from "@/src/lib/telegram";
 
 export const dynamic = "force-dynamic";
 
@@ -16,7 +17,8 @@ export async function GET() {
         oddsApi: Boolean(process.env.THE_ODDS_API_KEY?.trim()),
         turnstile: Boolean(process.env.TURNSTILE_SITE_KEY?.trim() && process.env.TURNSTILE_SECRET_KEY?.trim()),
         sentry: Boolean(process.env.SENTRY_DSN?.trim()),
-        telegram: Boolean(process.env.TELEGRAM_BOT_TOKEN?.trim() && process.env.TELEGRAM_CHAT_ID?.trim()),
+        // Valid values, not just present ones.
+        telegram: getTelegramConfig() !== null,
         webAnalytics: Boolean(process.env.CF_WEB_ANALYTICS_TOKEN?.trim()),
       },
     },
