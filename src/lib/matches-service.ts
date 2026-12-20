@@ -14,7 +14,7 @@ import type { ModelDecision } from "./model-evaluation";
 import { MIN_WEIGHTED_GAMES, getLeagueModel, getLeagueResults, getModelDecision } from "./model-service";
 import { predictFromScoreline, predictMatch, strengthFromStanding } from "./prediction";
 import { getCompetitionTables } from "./standings-service";
-import type { FootballMatch, MatchesResponse, TeamStrength } from "../types/football";
+import type { FootballMatch, ForecastFeatures, MatchesResponse, TeamStrength } from "../types/football";
 import type { SeasonResult } from "./football-data";
 
 const FIXTURE_WINDOW_DAYS = 7;
@@ -44,7 +44,16 @@ function scorelinePrediction(m: RawFixture, homeName: string, awayName: string, 
   };
   const f = fixtureForecast(ctx.model, ctx.decision, h, a, rest, { home: homeName, away: awayName });
   if (!f) return null;
-  return predictFromScoreline(
+  const features: ForecastFeatures = {
+    probs: f.probs,
+    homeRest: rest.home === null ? null : Number(rest.home.toFixed(2)),
+    awayRest: rest.away === null ? null : Number(rest.away.toFixed(2)),
+    eloDiff: Math.round(f.eloDiff),
+    eloWeight: ctx.decision.elo.weight,
+    restAdjusted: f.restAdjusted,
+    calibrated: Boolean(ctx.decision.calibration.adopted),
+  };
+  const prediction = predictFromScoreline(
     homeName,
     awayName,
     {
@@ -61,6 +70,7 @@ function scorelinePrediction(m: RawFixture, homeName: string, awayName: string, 
     home,
     away
   );
+  return { ...prediction, features };
 }
 
 function toMatch(m: RawFixture, strengths: Map<number, TeamStrength>, ctx?: ModelContext): FootballMatch {

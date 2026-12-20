@@ -24,7 +24,7 @@ the model's real hit rate is always visible.
 | **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. With a database, every live slip is **archived and auto-graded** — a public **Recent Graded Slips** section shows past slips with hit counts (e.g. `4/5 legs hit`), final scores and per-leg results. |
 | **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. With `THE_ODDS_API_KEY` set, **live 1X2 bookmaker odds** from The Odds API (top leagues and lower divisions) are de-vigged and blended in, and each leg shows its live market odds. Legs kicking off within 3 days get a team-news line (injuries; lineups near kickoff) with **KEY ABSENCE** / **LINEUPS IN** chips, and moved prices get a **MOVED** chip. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
-| **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles. |
+| **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles, plus the **live track record** (forecasts logged before kickoff and graded from official scores) and the walk-forward backtest. |
 | **Track record** | Save picks to Postgres, settle them **automatically from official football-data.org full-time scores** (admin **Auto-Settle Finished Matches** button) or manually as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
 | **Admin auth** | Public read-only site; a password-protected admin session unlocks saving, settling and deleting picks. |
 | **SEO & sharing** | Per-page titles and descriptions, canonical URLs, OpenGraph / Twitter cards with a 1200×630 image, `robots.txt` and `sitemap.xml`. |
@@ -143,6 +143,17 @@ Results are cached for 12 hours (7 days stale); one `/api/matches` request loads
 accuracy endpoint at most 3, so football-data.org's 10 requests/minute is respected. Backtests cost about 0.2–0.3 s of
 CPU per league (about 0.35 s with the v2.1 rest and Elo fits) and are cached for 24 hours (the Workers paid plan's CPU limit is comfortably above this; the free
 plan's 10 ms is not). This is goals-based expected goals, not shot-level xG.
+
+**Live track record (forward test).** With `DATABASE_URL` set, every live scheduled fixture's forecast is
+upserted into `forecast_log` after `/api/matches` responds (Next `after()`, at most one batch write per 20 minutes).
+Rows stop changing at kickoff, so the stored forecast is the last one made before the match. The first forecast is
+kept too. Each row also stores what the model used: rest days, Elo gap and blend weight, the rest and calibration
+decisions, expected goals and data quality. Rows are graded from football-data.org's official 90-minute score when
+someone reads the track record (claimed atomically, at most one check per fixture every 15 minutes). Cancelled,
+postponed or moved fixtures are voided and excluded. `GET /api/model/track-record` and the Analytics panel report
+log-loss, Brier score and favourite hit rate against a naive 45/27/28 split, by league and model version (groups of
+20+), with reliability bands and the latest graded matches. This is the labelled history needed before odds
+movement, team news or new model layers can be tested and adopted.
 
 **Ratings model (fallback** for leagues whose results aren't loaded yet, demo mode, and teams with fewer than 4
 time-weighted games):
@@ -315,6 +326,9 @@ and the site is read-only. `.env*` and `.dev.vars*` files are git-ignored; only 
    auto-settlement uses `FOOTBALL_DATA_API_KEY` and `DATABASE_URL`, and the archive appears on `/betslips` as soon
    as the table exists.
 
+   **Upgrading to v0.12:** re-run the same file. It adds the `forecast_log` table for the live track record. Logging
+   starts on its own once the table exists.
+
 ## Security
 
 | Control | Implementation |
@@ -453,6 +467,7 @@ makes it useful as a health check.
 | `GET /api/auth/session` | `{ authenticated, authConfigured }` |
 | `GET /api/model/accuracy` | Walk-forward backtest per league: `{ source, leagues[{ code, name, summary: { n, model, modelRest, elo, baseline, baseRate } }], pooled, decision: { rest, elo, calibration }, reliability[], pending[] }`, where each score is `{ n, logLoss, brier, accuracy }`. Public, rate-limited. |
 | `GET /api/matches/news?id=fd-<id>` | Team news for a fixture on the match list: `{ status: "ok", news: { fixtureId, league, home, away, lineupsConfirmed, checkedAt } }` where each side is `{ team, absences[{ name, status: "out" \| "doubtful", reason, goals?, assists? }], lineup: { formation, coach, startXI[] } \| null }`, or `{ status: "unavailable", reason }`. Public, rate-limited, CDN-cached 5–30 min. |
+| `GET /api/model/track-record` | Live forward test: `{ configured, reason?, pending, graded, since, overall, baseRate, byLeague[], byModel[], reliability[], recent[] }`. Public, rate-limited, shared-cached 10 min. |
 | `GET /api/health` | Service configuration and model version. |
 
 🔒 = admin session required. Write requests must be same-origin, `application/json`, and within the size limits.

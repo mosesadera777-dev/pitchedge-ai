@@ -91,6 +91,18 @@ export interface ScorelineSummary {
   calibrated: boolean;
 }
 
+export interface ForecastFeatures {
+  /** Unrounded final 1X2 probabilities (0–1). */
+  probs: { home: number; draw: number; away: number };
+  homeRest: number | null;
+  awayRest: number | null;
+  /** Elo gap including home advantage. */
+  eloDiff: number;
+  eloWeight: number;
+  restAdjusted: boolean;
+  calibrated: boolean;
+}
+
 export interface FootballMatch {
   id: string;
   homeTeam: string;
@@ -125,6 +137,8 @@ export interface FootballMatch {
   scoreline?: ScorelineSummary;
   /** Top 2–3 reasons behind the pick, each with the number that drives it. */
   reasons?: string[];
+  /** Model inputs for this fixture (live Dixon-Coles only); logged for the forward test. */
+  features?: ForecastFeatures;
   homeStrength?: TeamStrength;
   awayStrength?: TeamStrength;
   dataQuality: "full" | "partial";
