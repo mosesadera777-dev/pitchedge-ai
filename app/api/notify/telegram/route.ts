@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { MIN_SECRET_LENGTH, timingSafeEqual } from "@/src/lib/auth";
 import { isDatabaseConfigured, isSchemaMissingError } from "@/src/lib/db";
-import { runTelegramNotifications } from "@/src/lib/notify-service";
+import { NotifyRunError, runTelegramNotifications } from "@/src/lib/notify-service";
 import { rateLimit } from "@/src/lib/rate-limit";
 import { NO_STORE, clientIp, jsonError } from "@/src/lib/security";
 import { getSiteUrl } from "@/src/lib/site";
@@ -32,8 +32,15 @@ export async function POST(request: Request) {
     const summary = await runTelegramNotifications({ telegram, siteUrl: await getSiteUrl() });
     return NextResponse.json(summary, { headers: NO_STORE });
   } catch (err) {
-    console.error("[telegram] notification run failed:", err);
-    if (isSchemaMissingError(err)) return jsonError(503, "Run db/schema.sql to create the notifications table.");
+    const cause = err instanceof NotifyRunError ? err.cause : err;
+    console.error("[telegram] notification run failed:", cause);
+    if (isSchemaMissingError(cause)) return jsonError(503, "Run db/schema.sql to create the notifications table.");
+    // Caller is the cron job (bearer secret), so name the failing step and error type,
+    // but never the message: it could contain SQL or data.
+    if (err instanceof NotifyRunError) {
+      const kind = err.dbCode ? `database error ${err.dbCode}` : cause instanceof Error ? cause.name : "unknown error";
+      return jsonError(500, `Notification run failed while ${err.stage} (${kind}).`);
+    }
     return jsonError(500, "Notification run failed.");
   }
 }

@@ -20,6 +20,21 @@ export interface NotifyDeps {
   grade?: typeof gradeArchivedSlips;
 }
 
+/** A failed run, tagged with the step it failed in (for a diagnosable but value-free error). */
+export class NotifyRunError extends Error {
+  constructor(
+    readonly stage: string,
+    readonly cause: unknown
+  ) {
+    super(`Notification run failed while ${stage}`);
+  }
+  /** Postgres error code (e.g. "42P01"), if the cause was a database error. */
+  get dbCode(): string | undefined {
+    const code = (this.cause as { code?: unknown } | null)?.code;
+    return typeof code === "string" && /^[0-9A-Z]{5}$/.test(code) ? code : undefined;
+  }
+}
+
 export interface NotifySummary {
   posted: string[];
   skipped: string[];
@@ -34,6 +49,17 @@ export interface NotifySummary {
  * is claimed in `notifications` first and released if Telegram refuses it.
  */
 export async function runTelegramNotifications(deps: NotifyDeps): Promise<NotifySummary> {
+  let stage = "starting";
+  try {
+    return await run(deps, (next) => {
+      stage = next;
+    });
+  } catch (err) {
+    throw new NotifyRunError(stage, err);
+  }
+}
+
+async function run(deps: NotifyDeps, step: (stage: string) => void): Promise<NotifySummary> {
   const telegram = deps.telegram === undefined ? getTelegramConfig() : deps.telegram;
   if (!telegram) throw new Error("Telegram is not configured");
   if (!deps.sql && !isDatabaseConfigured()) throw new Error("Database is not configured");
@@ -46,8 +72,10 @@ export async function runTelegramNotifications(deps: NotifyDeps): Promise<Notify
       summary.skipped.push(key);
       return;
     }
+    step("claiming a post in the notifications table");
     const claimed = await sql`INSERT INTO notifications (key) VALUES (${key}) ON CONFLICT (key) DO NOTHING RETURNING key`;
     if (claimed.length === 0) return; // already posted
+    step("sending to Telegram");
     try {
       await sendTelegram(telegram, text, deps.fetchImpl);
       summary.posted.push(key);
@@ -60,11 +88,13 @@ export async function runTelegramNotifications(deps: NotifyDeps): Promise<Notify
   };
 
   // 1. Results first: they are time-sensitive and short.
+  step("grading slips");
   try {
     await (deps.grade ?? gradeArchivedSlips)({ sql });
   } catch (err) {
     console.error("[telegram] slip grading failed:", err);
   }
+  step("reading graded slips");
   const since = new Date(now.getTime() - RESULT_LOOKBACK_HOURS * 3600_000).toISOString();
   const graded = await sql`
     SELECT id, kind, period_key, slip, leg_results, generated_at, graded_at
@@ -73,11 +103,13 @@ export async function runTelegramNotifications(deps: NotifyDeps): Promise<Notify
     ORDER BY graded_at ASC
     LIMIT 10
   `;
-  for (const s of graded.map(toArchivedSlip).filter((x): x is ArchivedSlip => x !== null)) {
+  step("formatting slip results");
+  for (const s of graded.map((r) => toArchivedSlip(r)).filter((x): x is ArchivedSlip => x !== null)) {
     await post(`result:${s.kind}:${s.key}`, slipResultMessage(s, deps.siteUrl));
   }
 
   // 2. Today's and this week's slips, live data only.
+  step("loading today's slips");
   const slips = await (deps.loadSlips ?? getSlips)({}, { now: () => now });
   if (slips.source === "live") {
     for (const slip of [slips.daily, slips.weekly]) {
