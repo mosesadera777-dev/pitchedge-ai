@@ -1,9 +1,8 @@
 import { NextResponse } from "next/server";
-import { MIN_SECRET_LENGTH, timingSafeEqual } from "@/src/lib/auth";
+import { requireCronSecret } from "@/src/lib/cron-auth";
 import { isDatabaseConfigured, isSchemaMissingError } from "@/src/lib/db";
 import { NotifyRunError, runTelegramNotifications } from "@/src/lib/notify-service";
-import { rateLimit } from "@/src/lib/rate-limit";
-import { NO_STORE, clientIp, jsonError } from "@/src/lib/security";
+import { NO_STORE, jsonError } from "@/src/lib/security";
 import { getSiteUrl } from "@/src/lib/site";
 import { getTelegramConfig, telegramConfigProblems } from "@/src/lib/telegram";
 
@@ -13,15 +12,8 @@ import { getTelegramConfig, telegramConfigProblems } from "@/src/lib/telegram";
  * each slip and each graded result at most once (see notify-service).
  */
 export async function POST(request: Request) {
-  const secret = process.env.CRON_SECRET?.trim();
-  if (!secret || secret.length < MIN_SECRET_LENGTH) return jsonError(503, "Scheduled notifications are not configured.");
-
-  const limit = await rateLimit("write", `cron:${clientIp(request)}`);
-  if (!limit.ok) return jsonError(429, "Too many requests.", { "Retry-After": String(limit.retryAfter) });
-
-  const auth = request.headers.get("authorization") ?? "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
-  if (!token || !(await timingSafeEqual(token, secret))) return jsonError(401, "Unauthorized.");
+  const denied = await requireCronSecret(request, "Scheduled notifications");
+  if (denied) return denied;
 
   if (Number(request.headers.get("content-length") ?? 0) > 0) return jsonError(413, "This endpoint takes no request body.");
   const telegram = getTelegramConfig();

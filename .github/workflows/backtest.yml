@@ -1,0 +1,33 @@
+name: Model backtest
+
+# Runs the walk-forward backtest (too CPU-heavy for a Worker request) and stores the
+# accuracy report and model decision on the site. Needs the same CRON_SECRET secret and
+# SITE_URL variable/secret as the Telegram workflow; does nothing until they are set.
+on:
+  schedule:
+    - cron: "37 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-backtest
+  cancel-in-progress: false
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Backtest and store the report
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE_URL: ${{ vars.SITE_URL || secrets.SITE_URL }}
+        run: npx tsx scripts/backtest.ts

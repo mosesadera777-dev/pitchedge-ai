@@ -9,6 +9,9 @@ vi.mock("@opennextjs/cloudflare", () => ({
 import { POST as clientError } from "@/app/api/client-error/route";
 import { POST as analyze } from "@/app/api/jackpots/analyze/route";
 import { POST as notifyRoute } from "@/app/api/notify/telegram/route";
+import { GET as modelInputsRoute } from "@/app/api/model/inputs/route";
+import { POST as modelReportRoute } from "@/app/api/model/report/route";
+import { buildModelReport, isReportPayload } from "@/src/lib/model-report";
 import { CLUBELO_FIXTURES_URL, findClubElo, getClubEloFixtures, parseClubEloFixtures } from "@/src/lib/clubelo";
 import { buildCsp } from "@/src/lib/csp";
 import { isSchemaMissingError } from "@/src/lib/db";
@@ -597,3 +600,41 @@ function gradedRowArchived() {
     tally: { total: daily.legs.length, won: daily.legs.length - 1, lost: 1, void: 0, pending: 0, status: "LOST" as const },
   };
 }
+
+/* ---------------- Scheduled backtest ---------------- */
+
+describe("scheduled backtest endpoints", () => {
+  const get = (q: string, auth?: string) =>
+    modelInputsRoute(new Request(`${ORIGIN}/api/model/inputs${q}`, { headers: auth ? { authorization: auth } : {} }));
+  const post = (body: string, auth?: string) =>
+    modelReportRoute(new Request(`${ORIGIN}/api/model/report`, { method: "POST", body, headers: auth ? { authorization: auth } : {} }));
+  const secret = "s".repeat(40);
+
+  it("require CRON_SECRET", async () => {
+    expect((await get("?league=PL", `Bearer ${secret}`)).status).toBe(503); // not configured
+    process.env.CRON_SECRET = secret;
+    expect((await get("?league=PL")).status).toBe(401);
+    expect((await get("?league=PL", `Bearer ${"x".repeat(40)}`)).status).toBe(401);
+    expect((await post("{}", `Bearer ${"x".repeat(40)}`)).status).toBe(401);
+  });
+
+  it("validate the league and the report", async () => {
+    process.env.CRON_SECRET = secret;
+    const auth = `Bearer ${secret}`;
+    expect((await get("?league=XX", auth)).status).toBe(400);
+    expect((await get("?league=PL", auth)).status).toBe(202); // no API key here: never loads
+    expect((await post("{}", auth)).status).toBe(503); // no DATABASE_URL
+    process.env.DATABASE_URL = "postgresql://u:p@db.invalid/x";
+    expect((await post("not json", auth)).status).toBe(400);
+    expect((await post(JSON.stringify({ report: { source: "live" }, decision: {} }), auth)).status).toBe(400);
+    expect((await post("x".repeat(1_000_001), auth)).status).toBe(413);
+  });
+
+  it("recognises a real report payload", () => {
+    const built = JSON.parse(JSON.stringify(buildModelReport([], ["La Liga"])));
+    expect(isReportPayload(built)).toBe(true);
+    expect(isReportPayload({ ...built, report: { ...built.report, source: "unavailable" } })).toBe(false);
+    expect(isReportPayload(null)).toBe(false);
+  });
+});
+

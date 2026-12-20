@@ -98,3 +98,13 @@ CREATE TABLE IF NOT EXISTS notifications (
   channel    TEXT        NOT NULL DEFAULT 'telegram',
   sent_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- Added in v0.15: the daily "Model backtest" GitHub workflow stores its accuracy report,
+-- the model decision and today's fitted league models here (keys: report, decision,
+-- models), because the backtest is too CPU-heavy for a Worker request. Created
+-- automatically on first save as well.
+CREATE TABLE IF NOT EXISTS model_reports (
+  key        TEXT        PRIMARY KEY,
+  value      JSONB       NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
