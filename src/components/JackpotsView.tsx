@@ -336,7 +336,7 @@ export default function JackpotsView({ turnstileSiteKey = null }: { turnstileSit
   };
 
   const inputCls =
-    "w-full rounded-lg bg-slate-950 px-3 py-2 text-sm text-white ring-1 ring-slate-800 placeholder:text-slate-600 focus:outline-none focus:ring-emerald-500/50";
+    "w-full rounded-lg bg-slate-950 px-3 py-2 text-sm text-white ring-1 ring-slate-800 placeholder:text-slate-500 focus:outline-none focus:ring-emerald-500/50";
 
   return (
     <div className="space-y-5">

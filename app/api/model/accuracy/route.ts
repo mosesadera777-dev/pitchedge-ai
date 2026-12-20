@@ -8,15 +8,15 @@ export const dynamic = "force-dynamic";
 
 /**
  * Public walk-forward backtest of the Dixon-Coles model (log-loss, Brier score, accuracy)
- * against the previous ratings model and naive base rates, per league. Results and
- * backtests are shared-cached; a cold cache fills a few leagues per request.
+ * against the previous ratings model and naive base rates, per league. Computed daily by
+ * the "Model backtest" workflow and stored; this only reads it.
  */
 export async function GET(request: Request) {
   const limited = await rateLimit("analyze", clientIp(request));
   if (!limited.ok) return jsonError(429, "Too many requests — try again shortly.", { ...NO_STORE, "Retry-After": String(limited.retryAfter) });
   try {
     const report = await getModelReport();
-    const headers = report.pending.length ? NO_STORE : cdnCacheHeaders(1800, 6 * 3600);
+    const headers = report.source === "live" ? cdnCacheHeaders(1800, 6 * 3600) : cdnCacheHeaders(300, 600);
     return NextResponse.json(report, { headers });
   } catch (err) {
     console.error("[model] accuracy report failed:", err);

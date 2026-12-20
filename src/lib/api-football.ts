@@ -102,7 +102,8 @@ export function classifyErrors(errors: unknown): ApiFootballError | null {
   if (text.includes("token") || text.includes("key") || text.includes("access")) {
     return new ApiFootballError("API-Football rejected the API key", "auth");
   }
-  return new ApiFootballError("API-Football returned an error", "upstream");
+  // Keep the provider's wording (it never contains the key) so the logs say what went wrong.
+  return new ApiFootballError(`API-Football returned an error: ${text.replace(/\s+/g, " ").slice(0, 160)}`, "upstream");
 }
 
 const n = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
@@ -428,6 +429,8 @@ export function createApiFootballClient(deps: ApiFootballDeps) {
         return raw.map((e) => normalizePlayerEntry(e, leagueId)).filter((p): p is PlayerSeasonStats => p !== null);
       } catch (err) {
         const kind = err instanceof ApiFootballError ? err.kind : "upstream";
+        // Once per back-off window (and never the key): makes outages visible in the logs / Sentry.
+        if (kind !== "quota" && kind !== "rate") console.error(`[api-football] ${board} ${leagueCode} ${season} failed:`, err);
         const ttl = FAILURE_TTL[kind];
         if (ttl > 0) await deps.cache.set(failKey, kind, ttl, ttl);
         throw err;

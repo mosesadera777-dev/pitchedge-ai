@@ -4,7 +4,18 @@ import type { Slip } from "./slips";
 import { toArchivedSlip, type Sql } from "./settlement-service";
 import { isoWeekKey, utcDateKey } from "./slips";
 import { metered } from "./subrequest-meter";
-import { TelegramError, getTelegramConfig, sendTelegram, slipMessage, slipResultMessage, type TelegramConfig } from "./telegram";
+import { LONG_RUN_BASE, normalized } from "./forecast-log";
+import { score, type Outcome } from "./model-evaluation";
+import {
+  TelegramError,
+  getTelegramConfig,
+  sendTelegram,
+  slipMessage,
+  slipResultMessage,
+  weeklySummaryMessage,
+  type TelegramConfig,
+  type WeeklySummary,
+} from "./telegram";
 
 /** Graded slips older than this are never announced (e.g. on first setup). */
 const RESULT_LOOKBACK_HOURS = 48;
@@ -163,15 +174,71 @@ async function run(deps: NotifyDeps, step: (stage: string) => void): Promise<Not
       due.push({ key: `result:${s.kind}:${s.key}`, text: slipResultMessage(s, deps.siteUrl) });
     }
   }
-  // Results first: they are time-sensitive and short.
-  due.sort((a, b) => Number(b.key.startsWith("result:")) - Number(a.key.startsWith("result:")));
   if (!rows.some((r) => r.kind === "daily" && r.period_key === dayKey)) summary.skipped.push("daily slip (not archived yet)");
 
-  if (due.length) {
-    step("reading posted keys");
-    const keys = due.map((d) => d.key);
-    const done = new Set((await sql`SELECT key FROM notifications WHERE key = ANY(${keys})`).map((r) => String(r.key)));
-    for (const d of due) if (!done.has(d.key)) await post(d.key, d.text);
+  // Last ISO week's review, posted once (the first run after the week ends).
+  const weekStart = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - ((now.getUTCDay() + 6) % 7) * 86_400_000;
+  const prevStart = new Date(weekStart - 7 * 86_400_000);
+  const prevWeek = isoWeekKey(prevStart);
+  const summaryKey = `summary:weekly:${prevWeek}`;
+
+  step("reading posted keys");
+  const keys = [...due.map((d) => d.key), summaryKey];
+  const done = new Set((await sql`SELECT key FROM notifications WHERE key = ANY(${keys})`).map((r) => String(r.key)));
+
+  const results = due.filter((d) => d.key.startsWith("result:"));
+  const slips = due.filter((d) => !d.key.startsWith("result:"));
+  for (const d of results) if (!done.has(d.key)) await post(d.key, d.text);
+
+  if (!done.has(summaryKey)) {
+    step("building the weekly review");
+    const summary = await weeklySummary(sql, prevWeek, prevStart, new Date(weekStart));
+    if (summary) await post(summaryKey, weeklySummaryMessage(summary, deps.siteUrl));
   }
+  for (const d of slips) if (!done.has(d.key)) await post(d.key, d.text);
   return summary;
+}
+
+const ymd = (d: Date) => d.toISOString().slice(0, 10);
+
+/**
+ * Last week's numbers: graded forecasts with kickoff in [from, to), the week's daily slips
+ * and its Safe Weekly slip. Null when there is nothing to report.
+ */
+async function weeklySummary(sql: Sql, week: string, from: Date, to: Date): Promise<WeeklySummary | null> {
+  const forecasts = await sql`
+    SELECT p_home, p_draw, p_away, outcome FROM forecast_log
+    WHERE outcome IN ('home', 'draw', 'away') AND kickoff >= ${from.toISOString()} AND kickoff < ${to.toISOString()}
+  `;
+  const slips = await sql`
+    SELECT kind, status, legs_won, legs_lost FROM slip_snapshots
+    WHERE (kind = 'daily' AND period_key >= ${ymd(from)} AND period_key < ${ymd(to)})
+       OR (kind = 'weekly' AND period_key = ${week})
+  `;
+  const records = forecasts.map((r) => ({
+    p: normalized({ home: Number(r.p_home), draw: Number(r.p_draw), away: Number(r.p_away) }),
+    outcome: String(r.outcome) as Outcome,
+  }));
+  const model = score(records);
+  const naive = score(records.map(({ outcome }) => ({ p: LONG_RUN_BASE, outcome })));
+  const daily = slips.filter((r) => r.kind === "daily" && r.status !== "PENDING");
+  const weeklyRow = slips.find((r) => r.kind === "weekly");
+  const summary: WeeklySummary = {
+    week,
+    from: ymd(from),
+    to: ymd(new Date(to.getTime() - 86_400_000)),
+    forecasts: records.length
+      ? { n: model.n, favouriteWon: Math.round(model.accuracy * model.n), logLoss: model.logLoss, naiveLogLoss: naive.logLoss }
+      : null,
+    daily: {
+      settled: daily.length,
+      won: daily.filter((r) => r.status === "WON").length,
+      legsWon: daily.reduce((n, r) => n + Number(r.legs_won ?? 0), 0),
+      legsGraded: daily.reduce((n, r) => n + Number(r.legs_won ?? 0) + Number(r.legs_lost ?? 0), 0),
+    },
+    weekly: weeklyRow
+      ? { status: String(weeklyRow.status), legsWon: Number(weeklyRow.legs_won ?? 0), legsGraded: Number(weeklyRow.legs_won ?? 0) + Number(weeklyRow.legs_lost ?? 0) }
+      : null,
+  };
+  return summary.forecasts || summary.daily.settled || summary.weekly ? summary : null;
 }

@@ -13,7 +13,7 @@ import { fixtureForecast, type LeagueModel } from "./forecast";
 import { TABLE_COMPETITION_CODES } from "./leagues";
 import { restBefore } from "./match-context";
 import type { ModelDecision } from "./model-evaluation";
-import { MIN_WEIGHTED_GAMES, getEnrichedResults, getLeagueModel, getLeagueResults, getModelDecision } from "./model-service";
+import { MIN_WEIGHTED_GAMES, getEnrichedResults, getLeagueModel, getLeagueResults, getModelDecision, getStoredLeagueModels } from "./model-service";
 import { predictFromScoreline, predictMatch, strengthFromStanding } from "./prediction";
 import { getCompetitionTables } from "./standings-service";
 import type { FootballMatch, ForecastFeatures, MatchesResponse, TeamStrength } from "../types/football";
@@ -167,10 +167,13 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
     const decision = await getModelDecision();
     const schedule = fixtures.map((f) => ({ date: f.utcDate, homeId: f.homeTeam?.id, awayId: f.awayTeam?.id }));
     const contexts = new Map<string, ModelContext>();
+    // Fits made by the daily job when available; otherwise fitted here (memoised per instance).
+    const stored = await getStoredLeagueModels();
     for (const code of codes) {
       const results = await getLeagueResults(code, budget);
-      const enriched = results ? await getEnrichedResults(code, results) : null;
-      const model = enriched ? getLeagueModel(code, enriched.results, new Date(), decision.xg?.weight ?? 0) : null;
+      const fitted = stored?.[code]?.model ?? null;
+      const enriched = results && !fitted ? await getEnrichedResults(code, results) : null;
+      const model = fitted ?? (enriched ? getLeagueModel(code, enriched.results, new Date(), decision.xg?.weight ?? 0) : null);
       if (results && model) contexts.set(code, { model, decision, results, schedule });
     }
 

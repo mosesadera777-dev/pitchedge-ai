@@ -51,7 +51,7 @@ export default function StandingsTable() {
         ) : rows.length === 0 ? (
           <EmptyState icon={<Table2 size={20} />} title="No table available" description="This competition has not published standings yet." />
         ) : (
-          <div className="overflow-x-auto">
+          <div className="overflow-x-auto rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60" tabIndex={0} role="region" aria-label="League table">
             <table className="w-full min-w-[560px] text-left text-xs">
               <thead className="text-[11px] text-slate-500">
                 <tr className="border-b border-slate-800/80">

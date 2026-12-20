@@ -113,7 +113,7 @@ export default function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
           })}
         </nav>
 
-        <p className="px-2 text-[10px] leading-relaxed text-slate-600">
+        <p className="px-2 text-[10px] leading-relaxed text-slate-500">
           Statistical estimates only. Not betting advice.
         </p>
       </aside>

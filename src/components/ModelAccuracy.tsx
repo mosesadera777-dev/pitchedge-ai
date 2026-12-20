@@ -58,9 +58,9 @@ export default function ModelAccuracy() {
         ) : (
           <div className="space-y-4">
             {data.leagues.length === 0 ? (
-              <p className="text-xs text-slate-400">Backtests are still being prepared. Check back in a few minutes.</p>
+              <p className="text-xs text-slate-400">The backtest runs once a day. Results appear here after the next run.</p>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="overflow-x-auto rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60" tabIndex={0} role="region" aria-label="Backtest accuracy by league">
                 <table className="w-full min-w-[560px] text-xs tabular-nums">
                   <thead className="text-[11px] text-slate-500">
                     <tr className="border-b border-slate-800/80">

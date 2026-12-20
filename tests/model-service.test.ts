@@ -8,7 +8,7 @@ vi.mock("@opennextjs/cloudflare", () => ({
 
 import { clearFootballDataCache, toSeasonResults, type RawFixture } from "@/src/lib/football-data";
 import { getMatches } from "@/src/lib/matches-service";
-import { getModelReport } from "@/src/lib/model-service";
+import { computeModelReport, getModelReport } from "@/src/lib/model-service";
 import { scorelineReasons } from "@/src/lib/prediction";
 import { resetSharedCache } from "@/src/lib/shared-cache";
 
@@ -148,7 +148,7 @@ describe("live predictions use Dixon-Coles", () => {
 
 describe("accuracy report", () => {
   it("backtests walk-forward and reports proper scores against the old model", async () => {
-    const report = await getModelReport({ maxFetches: 9, maxBacktests: 9 });
+    const { report } = await computeModelReport();
     expect(report.source).toBe("live");
     const pl = report.leagues.find((l) => l.code === "PL")!;
     expect(pl.summary.n).toBeGreaterThan(200);
@@ -161,6 +161,13 @@ describe("accuracy report", () => {
     expect(report.decision.xg).toMatchObject({ weight: 0 });
     expect(pl.summary.market).toBeUndefined();
     expect(calls.some((c) => c.includes("/mmz4281/"))).toBe(true);
+  });
+
+  it("never backtests inside a request: serves the stored report", async () => {
+    const report = await getModelReport(); // API key set, no DATABASE_URL in tests
+    expect(report.source).toBe("unavailable");
+    expect(report.reason).toMatch(/DATABASE_URL/);
+    expect(calls.some((c) => c.includes("/matches?status=FINISHED"))).toBe(false);
   });
 
   it("is upfront without live data", async () => {

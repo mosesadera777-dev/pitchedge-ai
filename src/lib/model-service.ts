@@ -1,44 +1,42 @@
 import "server-only";
-import { fitDixonColes } from "./dixon-coles";
-import { fitEloLink, runElo } from "./elo";
-import { fitRestFactors } from "./match-context";
 import type { LeagueModel } from "./forecast";
 
 export type { LeagueModel };
 import { FDCOUK_BASE_URL, FDCOUK_FILES, enrichResults, parseFdcoukCsv, seasonCode, seasonStartYear, type FdcoukRow, type Probs } from "./fdcouk";
 import { fetchCompetitionResults, getFootballDataKey, type SeasonResult } from "./football-data";
 import { TABLE_COMPETITIONS } from "./leagues";
+import { getDb, isDatabaseConfigured, isSchemaMissingError } from "./db";
+import { NO_DECISION, walkForward, type ModelDecision } from "./model-evaluation";
 import {
-  NO_DECISION,
-  decideModel,
-  finalForecast,
-  reliability,
-  summarize,
-  walkForward,
-  type BacktestRecord,
-  type BacktestSummary,
-  type ModelDecision,
-} from "./model-evaluation";
+  buildLeagueModel,
+  buildModelReport,
+  unavailableReport,
+  type LeagueBacktest,
+  type ModelReport,
+  type StoredLeagueModels,
+} from "./model-report";
+import type { Sql } from "./settlement-service";
 import { getSharedCache } from "./shared-cache";
 
 /**
  * Season results → Dixon-Coles fits, backtests and calibration, all cached so the
- * football-data.org free tier (10 requests/minute) and Workers CPU are spent rarely:
+ * football-data.org free tier (10 requests/minute) and Workers CPU are spent rarely.
+ * The walk-forward backtest, the model decision and the daily league fits are computed
+ * by the "Model backtest" GitHub workflow (scripts/backtest.ts) and stored in Postgres;
+ * requests only read them (fitting in-request only when no fresh stored fit exists):
  *   - results: shared cache 12 h (served stale for 7 days), failures backed off 10 min;
  *     each request may fetch at most a few uncached leagues (the rest fill in later);
  *   - fits: memoised per instance until the results or the day change;
- *   - backtests: shared cache 24 h, at most a few computed per request;
  *   - Football-Data.co.uk CSVs (xG, closing odds): shared cache 12 h (stale 7 days),
  *     failures backed off 1 h; static files, at most two per league per refresh;
  *   - decision (xG weight, rest adjustment, Elo blend weight, calibration): from the
- *     pooled backtests on held-out data, shared cache 24 h.
+ *     pooled backtests on held-out data, stored by the workflow, shared cache 1 h.
  */
 
 const RESULTS_TTL = 12 * 3600;
 const RESULTS_STALE = 7 * 86_400;
 const RESULTS_FAIL_TTL = 600;
-const BACKTEST_TTL = 24 * 3600;
-const DECISION_KEY = "model:decision:v3";
+const DECISION_KEY = "model:decision:v4";
 const FDCOUK_TTL = 12 * 3600;
 const FDCOUK_STALE = 7 * 86_400;
 const FDCOUK_FAIL_TTL = 3600;
@@ -146,115 +144,149 @@ export function getLeagueModel(code: string, results: EnrichedResult[], now = ne
   const key = `${code}:${day}:${results.length}:${results[results.length - 1]?.date ?? ""}:${xgWeight}:${withXg}`;
   if (!modelMemo.has(key)) {
     if (modelMemo.size > 50) modelMemo.clear();
-    const fit = fitDixonColes(results, { asOf: now, xgWeight });
-    if (!fit) modelMemo.set(key, null);
-    else {
-      const elo = runElo(results);
-      modelMemo.set(key, { fit, rest: fitRestFactors(fit, results), elo: { ratings: elo.ratings, link: fitEloLink(elo.history) } });
-    }
+    modelMemo.set(key, buildLeagueModel(results, now, xgWeight));
   }
   return modelMemo.get(key) ?? null;
 }
 
-/** Shared-cached model decision (what the backtest adopted). Never computes. */
-export async function getModelDecision(): Promise<ModelDecision> {
-  return (await getSharedCache().get<ModelDecision>(DECISION_KEY))?.value ?? NO_DECISION;
-}
 
 /* ---------------- Accuracy report ---------------- */
 
-export interface LeagueAccuracy {
+export type { LeagueAccuracy, ModelReport } from "./model-report";
+
+const REPORT_KEY = "model:report:v4";
+/** How long a stored report / decision is served from the shared cache before re-reading Postgres. */
+const STORED_TTL = 3600;
+const MISSING_TTL = 600;
+
+async function ensureReportTable(sql: Sql) {
+  await sql`
+    CREATE TABLE IF NOT EXISTS model_reports (
+      key        TEXT        PRIMARY KEY,
+      value      JSONB       NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+}
+
+/** A stored row from model_reports (null when missing, unreadable or no database). */
+async function readStored<T>(key: string): Promise<T | null> {
+  if (!isDatabaseConfigured()) return null;
+  try {
+    const rows = await (getDb() as unknown as Sql)`SELECT value FROM model_reports WHERE key = ${key}`;
+    return (rows[0]?.value as T | undefined) ?? null;
+  } catch (err) {
+    if (!isSchemaMissingError(err)) console.error("[model] reading stored report failed:", err);
+    return null;
+  }
+}
+
+/**
+ * The model decision (xG weight, rest adjustment, Elo blend, calibration) adopted by the
+ * latest backtest. Read from Postgres (via the shared cache); never computes.
+ */
+export async function getModelDecision(): Promise<ModelDecision> {
+  const cache = getSharedCache();
+  const hit = await cache.get<ModelDecision | null>(DECISION_KEY);
+  if (hit) return hit.value ?? NO_DECISION;
+  const stored = await readStored<ModelDecision>("decision");
+  await cache.set(DECISION_KEY, stored, stored ? STORED_TTL : MISSING_TTL, stored ? 6 * STORED_TTL : 0);
+  return stored ?? NO_DECISION;
+}
+
+/**
+ * The public accuracy report. The walk-forward backtest is far too CPU-heavy for a Worker
+ * request, so it runs daily in GitHub Actions (scripts/backtest.ts) and is stored here;
+ * requests only read it.
+ */
+export async function getModelReport(): Promise<ModelReport> {
+  if (!getFootballDataKey()) return unavailableReport("Backtests need live results: FOOTBALL_DATA_API_KEY is not configured (demo mode).");
+  const cache = getSharedCache();
+  const hit = await cache.get<ModelReport | null>(REPORT_KEY);
+  if (hit?.value) return hit.value;
+  const stored = await readStored<ModelReport>("report");
+  if (stored) {
+    await cache.set(REPORT_KEY, stored, STORED_TTL, 6 * STORED_TTL);
+    return stored;
+  }
+  return unavailableReport(
+    isDatabaseConfigured()
+      ? "The backtest runs once a day; the first report appears after its next run."
+      : "Backtest reports are stored in the database: DATABASE_URL is not configured."
+  );
+}
+
+const MODELS_KEY = "model:stored-models:v1";
+/** Stored fits older than this are ignored (the job runs daily; refit in-request instead). */
+const MODELS_MAX_AGE_MS = 36 * 3600_000;
+
+/**
+ * League models fitted by the scheduled job (null when missing or stale). Using them keeps
+ * Dixon-Coles fitting (about 10 ms of CPU per league) out of Worker requests.
+ */
+export async function getStoredLeagueModels(now = new Date()): Promise<StoredLeagueModels["leagues"] | null> {
+  const cache = getSharedCache();
+  const hit = await cache.get<StoredLeagueModels | null>(MODELS_KEY);
+  let stored = hit ? hit.value : undefined;
+  if (stored === undefined) {
+    stored = await readStored<StoredLeagueModels>("models");
+    await cache.set(MODELS_KEY, stored, stored ? STORED_TTL : MISSING_TTL, stored ? 6 * STORED_TTL : 0);
+  }
+  if (!stored || now.getTime() - Date.parse(stored.generatedAt) > MODELS_MAX_AGE_MS) return null;
+  return stored.leagues;
+}
+
+/** Stores a report, its decision and (optionally) fitted league models from the scheduled job. */
+export async function saveModelReport(report: ModelReport, decision: ModelDecision, models?: StoredLeagueModels): Promise<void> {
+  const sql = getDb() as unknown as Sql;
+  await ensureReportTable(sql);
+  const payload = JSON.stringify([
+    { key: "report", value: report },
+    { key: "decision", value: decision },
+    ...(models ? [{ key: "models", value: models }] : []),
+  ]);
+  await sql`
+    INSERT INTO model_reports (key, value, updated_at)
+    SELECT x.key, x.value, now() FROM jsonb_to_recordset(${payload}::jsonb) AS x(key TEXT, value JSONB)
+    ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at
+  `;
+  const cache = getSharedCache();
+  await cache.set(REPORT_KEY, report, STORED_TTL, 6 * STORED_TTL);
+  await cache.set(DECISION_KEY, decision, STORED_TTL, 6 * STORED_TTL);
+  if (models) await cache.set(MODELS_KEY, models, STORED_TTL, 6 * STORED_TTL);
+}
+
+export interface BacktestInput {
   code: string;
   name: string;
-  results: number;
-  summary: BacktestSummary;
+  results: EnrichedResult[];
 }
 
-export interface ModelReport {
-  source: "live" | "unavailable";
-  reason?: string;
-  generatedAt: string;
-  /** Leagues whose results or backtest weren't ready this time (fill in on later visits). */
-  pending: string[];
-  leagues: LeagueAccuracy[];
-  pooled: BacktestSummary | null;
-  /** What the backtest adopted (calibration map omitted). */
-  decision: {
-    xg: NonNullable<ModelDecision["xg"]>;
-    rest: ModelDecision["rest"];
-    elo: ModelDecision["elo"];
-    calibration: Omit<ModelDecision["calibration"], "calibration">;
-  };
-  /** Favourite's predicted probability vs how often it won, by band (final forecast). */
-  reliability: ReturnType<typeof reliability>;
-  method: { halfLifeDays: number; retrainDays: number; minTrain: number };
+/**
+ * One league's season results (with xG / closing odds where available), for the scheduled
+ * backtest. Null while they aren't loaded yet (football-data.org allows 10 requests a minute,
+ * so a call fetches at most two uncached files); the caller retries.
+ */
+export async function getBacktestInput(code: string): Promise<BacktestInput | null> {
+  const league = TABLE_COMPETITIONS.find((l) => l.code === code);
+  if (!league || !getFootballDataKey()) return null;
+  const results = await getLeagueResults(code, { remaining: 2 });
+  if (!results) return null;
+  const enriched = await getEnrichedResults(code, results);
+  return { code, name: league.name, results: enriched.results };
 }
 
-const REPORT_KEY = "model:report:v3";
-
-export async function getModelReport(opts: { maxFetches?: number; maxBacktests?: number } = {}): Promise<ModelReport> {
-  const cache = getSharedCache();
-  const base = { generatedAt: new Date().toISOString(), method: { halfLifeDays: 120, retrainDays: 7, minTrain: 80 } };
-  if (!getFootballDataKey()) {
-    return {
-      ...base,
-      source: "unavailable",
-      reason: "Backtests need live results: FOOTBALL_DATA_API_KEY is not configured (demo mode).",
-      pending: [],
-      leagues: [],
-      pooled: null,
-      decision: { xg: NO_DECISION.xg!, rest: NO_DECISION.rest, elo: NO_DECISION.elo, calibration: { adopted: false, holdout: null, reason: "no backtest data" } },
-      reliability: [],
-    };
-  }
-  const cachedReport = await cache.get<ModelReport>(REPORT_KEY);
-  if (cachedReport && cachedReport.freshUntil > Date.now()) return cachedReport.value;
-
-  const fetchBudget: FetchBudget = { remaining: opts.maxFetches ?? 3 };
-  let backtestBudget = opts.maxBacktests ?? 3;
-  const leagues: LeagueAccuracy[] = [];
+/** Builds a report in-process (tests and local runs; far too slow for a Worker request). */
+export async function computeModelReport(): Promise<{ report: ModelReport; decision: ModelDecision }> {
+  const backtests: LeagueBacktest[] = [];
   const pending: string[] = [];
-  const pooledRecords: BacktestRecord[] = [];
-
   for (const l of TABLE_COMPETITIONS) {
-    const results = await getLeagueResults(l.code, fetchBudget);
-    if (!results) {
+    const input = await getBacktestInput(l.code);
+    if (!input) {
       pending.push(l.name);
       continue;
     }
-    const enriched = await getEnrichedResults(l.code, results);
-    const key = `model:backtest:v3:${l.code}:${results.length}:${results[results.length - 1]?.date ?? ""}:${enriched.withXg}`;
-    let records = (await cache.get<BacktestRecord[]>(key))?.value ?? null;
-    if (!records && backtestBudget > 0) {
-      backtestBudget -= 1;
-      records = walkForward(enriched.results);
-      await cache.set(key, records, BACKTEST_TTL, BACKTEST_TTL);
-    }
-    if (!records) {
-      pending.push(l.name);
-      continue;
-    }
-    if (records.length === 0) continue;
-    pooledRecords.push(...records);
-    leagues.push({ code: l.code, name: l.name, results: results.length, summary: summarize(records) });
+    backtests.push({ code: l.code, name: l.name, results: input.results.length, records: walkForward(input.results) });
   }
-
-  const decision = decideModel(pooledRecords);
-  await cache.set(DECISION_KEY, decision, BACKTEST_TTL, BACKTEST_TTL);
-  const { calibration: _omit, ...calibrationInfo } = decision.calibration;
-  void _omit;
-
-  const report: ModelReport = {
-    ...base,
-    source: "live",
-    pending,
-    leagues,
-    pooled: pooledRecords.length ? summarize(pooledRecords) : null,
-    decision: { xg: decision.xg ?? NO_DECISION.xg!, rest: decision.rest, elo: decision.elo, calibration: calibrationInfo },
-    reliability: reliability(pooledRecords.map((r) => ({ p: finalForecast(r, decision), outcome: r.outcome }))),
-  };
-  // A partial report is kept briefly so later visits fill in the remaining leagues.
-  const ttl = pending.length ? 300 : 6 * 3600;
-  await cache.set(REPORT_KEY, report, ttl, ttl);
-  return report;
+  return buildModelReport(backtests, pending);
 }

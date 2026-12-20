@@ -114,7 +114,7 @@ export default function SlipArchive() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="slip-archive-title" className="flex items-center gap-2 text-sm font-semibold text-white">
-            <History size={16} className="text-slate-400" /> Recent Graded Slips
+            <History size={16} className="text-slate-400" /> Published slips
           </h2>
           <p className="text-[11px] text-slate-500">
             Every live slip is archived as published and graded from official full-time scores, wins and losses alike.

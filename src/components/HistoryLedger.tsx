@@ -74,7 +74,11 @@ function RowActions({ row, busy, onSettle, onDelete }: {
   );
 }
 
-export default function HistoryLedger() {
+/**
+ * The operator's hand-tracked picks. With `hideWhenEmpty` (the public Track record page)
+ * it renders nothing for visitors until there is something to show.
+ */
+export default function HistoryLedger({ hideWhenEmpty = false }: { hideWhenEmpty?: boolean }) {
   const { data, error, isLoading, mutate } = useHistory();
   const session = useSession();
   const canEdit = session.authenticated;
@@ -109,6 +113,8 @@ export default function HistoryLedger() {
     void run(row.id, () => fetchJson(`${HISTORY_KEY}?id=${row.id}`, { method: "DELETE" }));
   };
 
+  if (hideWhenEmpty && !canEdit && (!data?.configured || data.predictions.length === 0)) return null;
+
   if (isLoading && !data) {
     return (
       <div className="space-y-6">
@@ -126,6 +132,12 @@ export default function HistoryLedger() {
 
   return (
     <div className="space-y-6">
+      {hideWhenEmpty && (
+        <div>
+          <h2 className="text-base font-semibold text-white">Operator picks</h2>
+          <p className="text-xs text-slate-500">Picks the site operator tracked by hand, settled after full time.</p>
+        </div>
+      )}
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatsCard title="Hit rate" value={stats.hitRate === null ? "—" : `${stats.hitRate}%`} description={`${stats.won} won / ${stats.settled} settled`} />
         <StatsCard title="Net units" value={formatUnits(stats.netUnits)} description={`Flat stakes · ${stats.staked}u risked`} />
@@ -142,20 +154,20 @@ export default function HistoryLedger() {
               <AreaChart data={stats.cumulative} margin={{ top: 5, right: 8, bottom: 0, left: -18 }}>
                 <defs>
                   <linearGradient id="netFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#34d399" stopOpacity={0.35} />
-                    <stop offset="100%" stopColor="#34d399" stopOpacity={0} />
+                    <stop offset="0%" stopColor="#55ad82" stopOpacity={0.35} />
+                    <stop offset="100%" stopColor="#55ad82" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid stroke="#1e293b" vertical={false} />
-                <XAxis dataKey="n" tick={{ fill: "#64748b", fontSize: 11 }} tickLine={false} axisLine={false} />
-                <YAxis tick={{ fill: "#64748b", fontSize: 11 }} tickLine={false} axisLine={false} />
-                <ReferenceLine y={0} stroke="#475569" />
+                <CartesianGrid stroke="#2a2a27" vertical={false} />
+                <XAxis dataKey="n" tick={{ fill: "#77776f", fontSize: 11 }} tickLine={false} axisLine={false} />
+                <YAxis tick={{ fill: "#77776f", fontSize: 11 }} tickLine={false} axisLine={false} />
+                <ReferenceLine y={0} stroke="#595953" />
                 <Tooltip
-                  contentStyle={{ background: "#0f172a", border: "1px solid #1e293b", borderRadius: 8, fontSize: 12 }}
+                  contentStyle={{ background: "#191917", border: "1px solid #2a2a27", borderRadius: 8, fontSize: 12 }}
                   labelFormatter={(_, p) => p?.[0]?.payload?.label ?? ""}
                   formatter={(v) => [`${v}u`, "Net"]}
                 />
-                <Area type="monotone" dataKey="net" stroke="#34d399" strokeWidth={2} fill="url(#netFill)" />
+                <Area type="monotone" dataKey="net" stroke="#55ad82" strokeWidth={2} fill="url(#netFill)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>
@@ -199,7 +211,7 @@ export default function HistoryLedger() {
               title="No tracked picks yet"
               description={
                 canEdit
-                  ? "Open any fixture and choose “Track this pick” to start building a verifiable record."
+                  ? "Open any fixture and choose “Track this pick” to add it here."
                   : "No picks have been published yet. Check back after the next round of fixtures."
               }
               action={<Link href="/" className="rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-emerald-400">Browse fixtures</Link>}
@@ -229,7 +241,7 @@ export default function HistoryLedger() {
             </ul>
 
             {/* Desktop: table */}
-            <div className="hidden overflow-x-auto md:block">
+            <div className="hidden overflow-x-auto md:block rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60" tabIndex={0} role="region" aria-label="Operator picks">
               <table className="w-full text-left text-xs">
                 <thead className="text-[11px] text-slate-500">
                   <tr className="border-b border-slate-800/80">

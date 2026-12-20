@@ -9,6 +9,9 @@ vi.mock("@opennextjs/cloudflare", () => ({
 import { POST as clientError } from "@/app/api/client-error/route";
 import { POST as analyze } from "@/app/api/jackpots/analyze/route";
 import { POST as notifyRoute } from "@/app/api/notify/telegram/route";
+import { GET as modelInputsRoute } from "@/app/api/model/inputs/route";
+import { POST as modelReportRoute } from "@/app/api/model/report/route";
+import { buildModelReport, isReportPayload } from "@/src/lib/model-report";
 import { CLUBELO_FIXTURES_URL, findClubElo, getClubEloFixtures, parseClubEloFixtures } from "@/src/lib/clubelo";
 import { buildCsp } from "@/src/lib/csp";
 import { isSchemaMissingError } from "@/src/lib/db";
@@ -333,7 +336,7 @@ const NOW = new Date("2026-12-20T07:30:00Z");
 const daily = { ...buildDailySlip(getDemoMatches(NOW), NOW), generatedAt: NOW.toISOString() };
 const weekly = { ...buildWeeklySlip(getDemoMatches(NOW), NOW), generatedAt: NOW.toISOString() };
 
-function fakeSql(graded: Record<string, unknown>[] = []) {
+function fakeSql(graded: Record<string, unknown>[] = [], week: { forecasts?: Record<string, unknown>[]; slips?: Record<string, unknown>[] } = {}) {
   const sent = new Set<string>();
   const log: string[] = [];
   const sql = (async (strings: TemplateStringsArray, ...values: unknown[]) => {
@@ -352,6 +355,8 @@ function fakeSql(graded: Record<string, unknown>[] = []) {
       sent.delete(String(values[0]));
       return [];
     }
+    if (q.includes("FROM forecast_log")) return week.forecasts ?? [];
+    if (q.includes("SELECT kind, status, legs_won")) return week.slips ?? [];
     if (q.includes("FROM slip_snapshots")) return graded;
     return [];
   }) as unknown as Sql;
@@ -463,6 +468,44 @@ describe("Telegram posts", () => {
     expect(log.some((q) => q.startsWith("UPDATE"))).toBe(false);
   });
 
+  it("posts last week's review once, with forecasts and slips", async () => {
+    const forecasts = [
+      ...Array.from({ length: 6 }, () => ({ p_home: 0.6, p_draw: 0.25, p_away: 0.15, outcome: "home" })),
+      ...Array.from({ length: 4 }, () => ({ p_home: 0.6, p_draw: 0.25, p_away: 0.15, outcome: "away" })),
+    ];
+    const slips = [
+      { kind: "daily", status: "WON", legs_won: 5, legs_lost: 0 },
+      { kind: "daily", status: "LOST", legs_won: 3, legs_lost: 2 },
+      { kind: "daily", status: "PENDING", legs_won: 0, legs_lost: 0 },
+      { kind: "weekly", status: "LOST", legs_won: 4, legs_lost: 1 },
+    ];
+    const { sql, sent } = fakeSql([], { forecasts, slips });
+    const texts: string[] = [];
+    const deps = {
+      sql,
+      telegram: { token: TG_TOKEN, chatId: "@pitchedge_tips" },
+      siteUrl: "https://pitchedge.test",
+      now: NOW, // Sunday 2026-12-20, so last week is W50 (7-13 Dec)
+      fetchImpl: (async (_u: string, init: RequestInit) => {
+        texts.push(JSON.parse(String(init.body)).text);
+        return Response.json({ ok: true });
+      }) as unknown as typeof fetch,
+    };
+    const first = await runTelegramNotifications(deps);
+    expect(first.posted).toEqual(["summary:weekly:2026-W50"]);
+    const msg = texts[0];
+    expect(msg).toContain("<b>Week 50 review</b> (7 Dec to 13 Dec)");
+    expect(msg).toContain("10 matches, favourite won 60%");
+    expect(msg).toContain("Daily slips:</b> 1 of 2 won · legs 8/10 (80%)");
+    expect(msg).toContain("Safe weekly slip:</b> lost (4/5 legs)");
+    expect(msg).toContain("https://pitchedge.test/history");
+    expect(sent.has("summary:weekly:2026-W50")).toBe(true);
+    expect((await runTelegramNotifications(deps)).posted).toEqual([]);
+
+    const empty = fakeSql();
+    expect((await runTelegramNotifications({ ...deps, sql: empty.sql })).posted).toEqual([]); // nothing to report
+  });
+
   it("caps posts per run and notes a slip that is not archived yet", async () => {
     const { sql } = fakeSql(Array.from({ length: 6 }, (_, i) => ({ ...gradedRow, id: i, period_key: `2026-12-1${i}` })));
     const summary = await runTelegramNotifications({
@@ -557,3 +600,41 @@ function gradedRowArchived() {
     tally: { total: daily.legs.length, won: daily.legs.length - 1, lost: 1, void: 0, pending: 0, status: "LOST" as const },
   };
 }
+
+/* ---------------- Scheduled backtest ---------------- */
+
+describe("scheduled backtest endpoints", () => {
+  const get = (q: string, auth?: string) =>
+    modelInputsRoute(new Request(`${ORIGIN}/api/model/inputs${q}`, { headers: auth ? { authorization: auth } : {} }));
+  const post = (body: string, auth?: string) =>
+    modelReportRoute(new Request(`${ORIGIN}/api/model/report`, { method: "POST", body, headers: auth ? { authorization: auth } : {} }));
+  const secret = "s".repeat(40);
+
+  it("require CRON_SECRET", async () => {
+    expect((await get("?league=PL", `Bearer ${secret}`)).status).toBe(503); // not configured
+    process.env.CRON_SECRET = secret;
+    expect((await get("?league=PL")).status).toBe(401);
+    expect((await get("?league=PL", `Bearer ${"x".repeat(40)}`)).status).toBe(401);
+    expect((await post("{}", `Bearer ${"x".repeat(40)}`)).status).toBe(401);
+  });
+
+  it("validate the league and the report", async () => {
+    process.env.CRON_SECRET = secret;
+    const auth = `Bearer ${secret}`;
+    expect((await get("?league=XX", auth)).status).toBe(400);
+    expect((await get("?league=PL", auth)).status).toBe(202); // no API key here: never loads
+    expect((await post("{}", auth)).status).toBe(503); // no DATABASE_URL
+    process.env.DATABASE_URL = "postgresql://u:p@db.invalid/x";
+    expect((await post("not json", auth)).status).toBe(400);
+    expect((await post(JSON.stringify({ report: { source: "live" }, decision: {} }), auth)).status).toBe(400);
+    expect((await post("x".repeat(1_000_001), auth)).status).toBe(413);
+  });
+
+  it("recognises a real report payload", () => {
+    const built = JSON.parse(JSON.stringify(buildModelReport([], ["La Liga"])));
+    expect(isReportPayload(built)).toBe(true);
+    expect(isReportPayload({ ...built, report: { ...built.report, source: "unavailable" } })).toBe(false);
+    expect(isReportPayload(null)).toBe(false);
+  });
+});
+

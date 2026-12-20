@@ -80,6 +80,22 @@ describe("live track record", () => {
     expect(t.since).toBe(rows[0].kickoff);
     expect(buildLiveTrackRecord([], 3, NOW)).toMatchObject({ configured: true, graded: 0, pending: 3, overall: null });
     expect(LONG_RUN_BASE.home + LONG_RUN_BASE.draw + LONG_RUN_BASE.away).toBeCloseTo(1, 10);
+    expect(t.clubElo).toBeNull(); // nothing logged with ClubElo
+  });
+
+  it("compares with ClubElo only on matches both priced", () => {
+    const elo = { home: 0.5, draw: 0.3, away: 0.2 };
+    const rows = [
+      ...Array.from({ length: MIN_GROUP }, (_, i) => ({ ...graded(i, [0.7, 0.2, 0.1], [2, 0]), clubElo: elo })),
+      ...Array.from({ length: 5 }, (_, i) => graded(100 + i, [0.3, 0.3, 0.4], [0, 1])),
+      { ...graded(200, [0.6, 0.2, 0.2], [1, 0]), clubElo: { home: Number.NaN, draw: 0.3, away: 0.2 } }, // unusable
+    ];
+    const t = buildLiveTrackRecord(rows, 0, NOW);
+    expect(t.graded).toBe(26);
+    expect(t.clubElo!.model.n).toBe(MIN_GROUP);
+    expect(t.clubElo!.clubElo.n).toBe(MIN_GROUP);
+    expect(t.clubElo!.model.logLoss).toBeLessThan(t.clubElo!.clubElo.logLoss); // 0.7 on home wins beats 0.5
+    expect(buildLiveTrackRecord(rows.slice(0, MIN_GROUP - 1), 0, NOW).clubElo).toBeNull();
   });
 });
 
