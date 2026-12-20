@@ -23,6 +23,8 @@ the model's real hit rate is always visible.
 | **Player props** | Anytime goalscorer, 1+ shot on target, assist and card probabilities with expected minutes and season form for every upcoming fixture — live from API-Football when `API_FOOTBALL_KEY` is set. |
 | **Betslips** | A model-curated **Daily Top-5 Slip** and a conservative **Safe Weekly Slip**, with per-leg probability, fair odds, confidence badge and reasoning, combined probability and odds, risk-variance metrics and a 1-click **Copy Slip**. Each slip is frozen per UTC day or ISO week, so every visitor sees the same picks. With a database, every live slip is **archived and auto-graded** — a public **Recent Graded Slips** section shows past slips with hit counts (e.g. `4/5 legs hit`), final scores and per-leg results. |
 | **Jackpot Analyzer** | Type any operator (e.g. SportPesa, Betika, Odibets, MozzartBet, 1xBet, Betway, DraftKings, FanDuel or a custom pool), paste a fixture list with optional odds or auto-load a 13–17 match weekend slate. Every match gets **exactly one pick — `1`, `X` or `2`** — with its 1X2 probabilities, a 1–100 confidence score and 1–2 key reasons. Teams outside the football-data.org leagues (Segunda División, League Two, Liga I, Pro League, National…) are looked up on API-Football: table, home/away records, form and head-to-head. With `THE_ODDS_API_KEY` set, **live 1X2 bookmaker odds** from The Odds API (top leagues and lower divisions) are de-vigged and blended in, and each leg shows its live market odds. Legs kicking off within 3 days get a team-news line (injuries; lineups near kickoff) with **KEY ABSENCE** / **LINEUPS IN** chips, and moved prices get a **MOVED** chip. Legs are flagged **ANCHOR**, **DRAW WATCH**, **UPSET ALERT** or **LOW DATA**, and the ticket can be copied or downloaded. |
+| **Second opinion & weather** | Every top-league match shows **ClubElo**'s independent 1X2 forecast next to ours (flagged when they differ by 10+ points), and within 3 days of kickoff the team-news panel adds the **kickoff weather** at the venue (Open-Meteo) with heavy-rain / strong-wind / snow flags. Both are context only. |
+| **Telegram channel** | Optional: the Daily Top-5 and Safe Weekly slips are posted to your Telegram channel when published, and each slip's result (won or lost) once graded. |
 | **Standings** | Live tables for the Premier League, La Liga, Bundesliga, Serie A and Ligue 1, including recent form. |
 | **Analytics** | Signal distribution, confidence by league, highest-probability picks and league scoring profiles, plus the **live track record** (forecasts logged before kickoff and graded from official scores) and the walk-forward backtest, benchmarked against bookmakers' **closing odds** (Football-Data.co.uk). |
 | **Track record** | Save picks to Postgres, settle them **automatically from official football-data.org full-time scores** (admin **Auto-Settle Finished Matches** button) or manually as Won / Lost / Void, and see hit rate, ROI, a cumulative units chart and accuracy by tier. |
@@ -30,6 +32,7 @@ the model's real hit rate is always visible.
 | **SEO & sharing** | Per-page titles and descriptions, canonical URLs, OpenGraph / Twitter cards with a 1200×630 image, `robots.txt` and `sitemap.xml`. |
 | **Trust pages** | Methodology, Privacy Policy and Terms of Use, linked from the footer next to the responsible-gambling disclaimer. |
 | **Demo mode** | Works out of the box with no API keys: a deterministic sample dataset runs through the same model. |
+| **Monitoring & abuse protection** | Optional Sentry error reporting (server and browser, scrubbed of personal data), a Cloudflare Turnstile bot check on the public Jackpot Analyzer, and cookieless Cloudflare Web Analytics. |
 | **Resilience** | Upstream timeouts, rate limits and outages fall back gracefully, with clear UI states. |
 
 UI: a dark, mobile-first dashboard with loading skeletons, empty and error states, keyboard-accessible
@@ -72,6 +75,11 @@ src/
     matches-service.ts   joins fixtures + tables → predictions; demo fallback (server-only)
     api-football.ts      API-Football client: quota guard, per-minute budget, negative caching
     fdcouk.ts            Football-Data.co.uk CSVs: parser, de-vig, result join for xG and closing odds (pure, tested)
+    clubelo.ts           ClubElo fixtures CSV → 1X2 second opinion, matched by country/date/names (cached, tested)
+    weather.ts           Open-Meteo geocoding + kickoff-hour forecast, condition flags (cached, tested)
+    telegram.ts          Telegram Bot API messages for slips and results; notify-service.ts posts each once
+    sentry.ts            SDK-free Sentry envelope reporter with scrubbing and de-duplication
+    turnstile.ts         Cloudflare Turnstile verification and the signed bot-check pass cookie
     edge-cache.ts        layered cache: memory → Cloudflare Cache API → optional KV, stale-if-error
     player-props.ts      per-90 shrinkage + Poisson projections, team-name matching (pure, tested)
     props-service.ts     joins fixtures + player stats → projections; demo fallback (server-only)
@@ -290,6 +298,17 @@ Lineups and injuries are not known in advance, so every projection assumes the p
 "Fair odds" are simply `100 / pick probability`. They are not bookmaker prices. Use the +EV edge calculator
 on a fixture card or in the match drawer to compare them with real odds.
 
+### Free integrations
+
+| Service | What it adds | Setup |
+| --- | --- | --- |
+| **ClubElo** (`api.clubelo.com/Fixtures`, HTTP only, no key) | Independent 1X2 for PL, Championship, La Liga, Bundesliga, Serie A, Ligue 1, Eredivisie and Primeira Liga fixtures. Shown in the match drawer and stored in `forecast_log.context` so the two can be compared on graded matches later. Not a model input. | Nothing. Cached 6 h (24 h stale); a failure backs off for 1 h. |
+| **Open-Meteo** (no key) | Kickoff-hour weather at the venue (city from the API-Football fixture, geocoded once and cached 30 days; forecast cached 1 h), with heavy rain, snow, strong wind, freezing and heat flags. Context only. | Nothing. Needs `API_FOOTBALL_KEY` for the venue. Open-Meteo's free tier is rate-limited per IP; when refused, the weather line is simply left out (15 min back-off). |
+| **Cloudflare Turnstile** | Bot check on live Jackpot Analyzer requests, the one public endpoint that spends API quota per request. Invisible unless Cloudflare wants a click; a solved check leaves a signed, HttpOnly `pe_human` cookie valid 2 h (path `/api/jackpots`). Demo analyses skip it. CSP adds `challenges.cloudflare.com` only when enabled. | Create a widget for your hostname; set both keys. |
+| **Cloudflare Web Analytics** | Cookieless page views and Core Web Vitals. | Add the site in Web Analytics; set `CF_WEB_ANALYTICS_TOKEN`. |
+| **Sentry** | Unhandled server errors (`instrumentation.ts`), errors the app catches and logs (`console.error` with an Error), and browser render errors (relayed through same-origin, rate-limited `POST /api/client-error`). Only error type, message, stack and route path are sent; emails, keys and connection strings are redacted; identical errors are sent once a minute. No SDK, so the Worker bundle is unchanged. | Create a project; set `SENTRY_DSN`. |
+| **Telegram** | Posts each Daily/Weekly slip (live data only) and each graded slip result, once (claimed in the `notifications` table; a failed post is retried next run; at most 4 posts per run). | Set `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `CRON_SECRET` on the Worker, run `db/schema.sql`, then add `CRON_SECRET` as a GitHub repository secret. `.github/workflows/notify.yml` calls the endpoint at 07:23 and 21:47 UTC (and on demand from the Actions tab). |
+
 ## Getting started
 
 **Prerequisites:** Node.js 20.9+ (22 recommended) and npm.
@@ -316,6 +335,11 @@ Open http://localhost:3000.
 | `API_FOOTBALL_KEY` | No | Live player props, jackpot lookups for lower leagues and team news (injuries, lineups) from [API-Football](https://www.api-football.com) (`v3.football.api-sports.io`). Free key: https://dashboard.api-football.com/register (100 requests/day). |
 | `API_FOOTBALL_SEASON` | No | Force the season (start year, e.g. `2024`). Defaults to the current season. |
 | `SITE_URL` | Recommended | Public URL, e.g. `https://pitchedge.example.com`, used for canonical links, OpenGraph, `sitemap.xml` and `robots.txt`. Falls back to the request's Host header. |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | No | Cloudflare Turnstile bot check on live Jackpot Analyzer requests (both needed). Free: Cloudflare dashboard → Turnstile. |
+| `CF_WEB_ANALYTICS_TOKEN` | No | Cloudflare Web Analytics beacon token (cookieless page views). Free: Cloudflare dashboard → Web Analytics → add site. |
+| `SENTRY_DSN` | No | Error reporting to [Sentry](https://sentry.io) (free Developer plan). |
+| `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` | No | Post slips and results to a Telegram channel. Create the bot with @BotFather and make it an admin of the channel. |
+| `CRON_SECRET` | With Telegram | 32+ character bearer secret for `POST /api/notify/telegram`; the same value goes in the GitHub `CRON_SECRET` secret. |
 | `CONTACT_EMAIL` | No | Contact address shown on the Privacy Policy and Terms pages. |
 | `ALLOWED_ORIGINS` | No | Extra comma-separated origins allowed to make state-changing requests (e.g. a custom domain behind a proxy). |
 
@@ -398,7 +422,16 @@ in `wrangler.jsonc`: `compatibility_date: 2024-12-30`, the `nodejs_compat`, `glo
    npx wrangler secret put FOOTBALL_DATA_API_KEY # optional
    npx wrangler secret put API_FOOTBALL_KEY      # optional: live player props
    npx wrangler secret put THE_ODDS_API_KEY      # optional: live jackpot 1X2 odds
+   npx wrangler secret put TURNSTILE_SITE_KEY    # optional: bot check (with TURNSTILE_SECRET_KEY)
+   npx wrangler secret put TURNSTILE_SECRET_KEY
+   npx wrangler secret put CF_WEB_ANALYTICS_TOKEN # optional: cookieless analytics
+   npx wrangler secret put SENTRY_DSN            # optional: error reporting
+   npx wrangler secret put TELEGRAM_BOT_TOKEN    # optional: Telegram posts (with TELEGRAM_CHAT_ID, CRON_SECRET)
+   npx wrangler secret put TELEGRAM_CHAT_ID
+   npx wrangler secret put CRON_SECRET           # e.g. output of: openssl rand -hex 32
    ```
+   Store even the public values (Turnstile site key, analytics token) as *Secrets*: `wrangler deploy` (and so the
+   auto-deploy) replaces plain-text dashboard variables with those in `wrangler.jsonc`, but always keeps secrets.
    `SITE_URL` is not a secret: add it under `"vars"` in `wrangler.jsonc` or as a plain-text variable in the dashboard.
    You can also add them in the dashboard under **Workers & Pages → pitchedge-ai → Settings → Variables and Secrets**, as type *Secret*.
 3. **Create the database schema** (once): run `db/schema.sql` against `DATABASE_URL` (see above).
@@ -483,7 +516,9 @@ makes it useful as a health check.
 | `GET /api/model/accuracy` | Walk-forward backtest per league: `{ source, leagues[{ code, name, summary: { n, model, modelRest, elo, baseline, baseRate, market?: { n, model, market } } }], pooled, decision: { xg, rest, elo, calibration }, reliability[], pending[] }`, where each score is `{ n, logLoss, brier, accuracy }`. Public, rate-limited. |
 | `GET /api/matches/news?id=fd-<id>` | Team news for a fixture on the match list: `{ status: "ok", news: { fixtureId, league, home, away, lineupsConfirmed, checkedAt } }` where each side is `{ team, absences[{ name, status: "out" \| "doubtful", reason, goals?, assists? }], lineup: { formation, coach, startXI[] } \| null }`, or `{ status: "unavailable", reason }`. Public, rate-limited, CDN-cached 5–30 min. |
 | `GET /api/model/track-record` | Live forward test: `{ configured, reason?, pending, graded, since, overall, baseRate, byLeague[], byModel[], reliability[], recent[] }`. Public, rate-limited, shared-cached 10 min. |
-| `GET /api/health` | Service configuration and model version. |
+| `POST /api/notify/telegram` | Scheduled Telegram posts. `Authorization: Bearer <CRON_SECRET>`, no body → `{ posted[], skipped[], failed[] }`. `401` bad secret, `503` not configured. |
+| `POST /api/client-error` | Browser error relay to Sentry: `{ name?, message, stack?, path?, digest? }`, same-origin, rate-limited, 8 KB max. Always `204`. |
+| `GET /api/health` | Service configuration (booleans only) and model version. |
 
 🔒 = admin session required. Write requests must be same-origin, `application/json`, and within the size limits.
 Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong content type, `429` rate-limited,
@@ -501,8 +536,8 @@ Errors: `401` not signed in, `403` cross-origin, `413` too large, `415` wrong co
 - The match model uses xG only for the eight Football-Data.co.uk leagues and only from 2026/27 (goals elsewhere), and is fitted per domestic league; cup and European games only
   count towards rest days when they fall in the 7-day fixture window. Injuries and lineups are shown but not modelled:
   turning them into probability changes needs player-level ratings and labelled history. Team news depends on
-  API-Football covering the competition and on your plan including the current season. The closing market still beats the model on the backtest. Roadmap: ClubElo
-  ratings as a feature (its API is HTTP-only), injury-adjusted strengths and a gradient-boosted layer only with a paid data feed and enough labelled history.
+  API-Football covering the competition and on your plan including the current season. The closing market still beats the model on the backtest. Weather and ClubElo are
+  shown, not modelled. Roadmap: ClubElo as a model feature once enough graded forecasts store it, injury-adjusted strengths and a gradient-boosted layer only with a paid data feed and enough labelled history.
 
 ## License
 

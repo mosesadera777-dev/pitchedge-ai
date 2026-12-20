@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import JackpotsView from "@/src/components/JackpotsView";
 import { pageMetadata } from "@/src/lib/site";
+import { turnstileSiteKey } from "@/src/lib/turnstile";
 
 export const metadata: Metadata = pageMetadata({
   title: "Jackpot analyzer",
@@ -10,5 +11,6 @@ export const metadata: Metadata = pageMetadata({
 });
 
 export default function Page() {
-  return <JackpotsView />;
+  // Read per request (pages are dynamic), so the key can be set as a Worker variable.
+  return <JackpotsView turnstileSiteKey={turnstileSiteKey()} />;
 }

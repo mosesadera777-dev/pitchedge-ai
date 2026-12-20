@@ -1,5 +1,7 @@
 import "server-only";
 import { getDemoMatches } from "./demo-data";
+import { findClubElo, getClubEloFixtures, type ClubEloFixture } from "./clubelo";
+import { getSharedCache } from "./shared-cache";
 import {
   FootballDataError,
   fetchFixtures,
@@ -72,6 +74,20 @@ function scorelinePrediction(m: RawFixture, homeName: string, awayName: string, 
     away
   );
   return { ...prediction, features };
+}
+
+/** Attaches ClubElo's forecast as a second opinion (and to the logged features). */
+function withClubElo(m: FootballMatch, fixtures: ClubEloFixture[]): FootballMatch {
+  if (!fixtures.length || m.status === "finished") return m;
+  const p = findClubElo(fixtures, {
+    leagueCode: m.leagueCode,
+    kickoff: m.kickoff,
+    home: [m.homeTeamFull, m.homeTeam].filter((n): n is string => Boolean(n)),
+    away: [m.awayTeamFull, m.awayTeam].filter((n): n is string => Boolean(n)),
+  });
+  if (!p) return m;
+  const clubElo = { home: Number(p.home.toFixed(4)), draw: Number(p.draw.toFixed(4)), away: Number(p.away.toFixed(4)) };
+  return { ...m, clubElo, ...(m.features ? { features: { ...m.features, clubElo } } : {}) };
 }
 
 function toMatch(m: RawFixture, strengths: Map<number, TeamStrength>, ctx?: ModelContext): FootballMatch {
@@ -156,8 +172,9 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
       if (results && model) contexts.set(code, { model, decision, results, schedule });
     }
 
+    const clubElo = await getClubEloFixtures({ cache: getSharedCache() });
     const matches = fixtures
-      .map((f) => toMatch(f, strengths, contexts.get(f.competition?.code ?? "")))
+      .map((f) => withClubElo(toMatch(f, strengths, contexts.get(f.competition?.code ?? "")), clubElo))
       .sort((a, b) => a.kickoff.localeCompare(b.kickoff))
       .slice(0, MAX_FIXTURES);
 
@@ -165,7 +182,7 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
       source: "live",
       reason: matches.length === 0 ? `No fixtures in the next ${FIXTURE_WINDOW_DAYS} days.` : undefined,
       generatedAt: new Date().toISOString(),
-      activeProviders: ["football-data.org"],
+      activeProviders: ["football-data.org", ...(matches.some((m) => m.clubElo) ? ["ClubElo"] : [])],
       matches,
     };
   } catch (err) {

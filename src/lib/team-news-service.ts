@@ -5,6 +5,7 @@ import type { LayeredCache } from "./edge-cache";
 import { getJackpotApiClient, seasonsFor } from "./team-data-service";
 import { createTeamNewsLoader, type DayFixture, type NewsResult, type SeasonPlayer, type TeamNewsLoader } from "./team-news";
 import type { PlayerSeasonStats } from "../types/football";
+import { getKickoffWeather } from "./weather";
 
 /** Team news is only looked up for matches kicking off within this window (injury lists are published late). */
 export const NEWS_HORIZON_MS = 3 * 86_400_000;
@@ -51,5 +52,9 @@ export async function getMatchNews(matchId: string, now = new Date()): Promise<N
   if (Date.parse(m.kickoff) - now.getTime() > NEWS_HORIZON_MS) {
     return { status: "unavailable", reason: "team news is checked from 3 days before kickoff" };
   }
-  return newsLoader(MATCH_NEWS_MAX_CALLS, now).forMatch(m.homeTeamFull ?? m.homeTeam, m.awayTeamFull ?? m.awayTeam, m.kickoff);
+  const result = await newsLoader(MATCH_NEWS_MAX_CALLS, now).forMatch(m.homeTeamFull ?? m.homeTeam, m.awayTeamFull ?? m.awayTeam, m.kickoff);
+  if (result.status !== "ok" || !result.news.venue) return result;
+  // Kickoff weather for the venue (Open-Meteo, free). Never blocks the news on failure.
+  const weather = await getKickoffWeather(result.news.venue, m.kickoff, { cache: getSharedCache(), now: () => now.getTime() });
+  return weather ? { ...result, news: { ...result.news, weather } } : result;
 }

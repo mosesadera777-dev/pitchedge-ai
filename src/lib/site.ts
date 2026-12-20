@@ -78,3 +78,9 @@ export function pageMetadata({ title, description, path }: { title: string; desc
     twitter: { card: "summary_large_image", title: fullTitle, description, images: [OG_IMAGE.url] },
   };
 }
+
+/** Cloudflare Web Analytics beacon token (public, cookieless), validated so it can be embedded safely. */
+export function webAnalyticsToken(): string | null {
+  const t = process.env.CF_WEB_ANALYTICS_TOKEN?.trim();
+  return t && /^[0-9a-f]{32}$/i.test(t) ? t : null;
+}

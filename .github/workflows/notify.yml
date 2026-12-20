@@ -1,0 +1,37 @@
+name: Telegram posts
+
+# Calls the site's /api/notify/telegram endpoint, which posts the Daily Top-5 / Safe
+# Weekly slips and graded slip results to Telegram (each at most once). Needs the
+# CRON_SECRET repository secret (the same value as the Worker's CRON_SECRET) and
+# SITE_URL as a repository variable or secret. Does nothing until CRON_SECRET is set.
+on:
+  schedule:
+    - cron: "23 7 * * *" # morning: today's slip (+ overnight results)
+    - cron: "47 21 * * *" # evening: results of the day's slips
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: telegram-posts
+  cancel-in-progress: false
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger posts
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE_URL: ${{ vars.SITE_URL || secrets.SITE_URL }}
+        run: |
+          if [ -z "$CRON_SECRET" ] || [ -z "$SITE_URL" ]; then
+            echo "CRON_SECRET or SITE_URL is not set; skipping."
+            exit 0
+          fi
+          status=$(curl -sS -o response.json -w '%{http_code}' --max-time 60 -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" "${SITE_URL%/}/api/notify/telegram")
+          echo "HTTP $status"
+          cat response.json; echo
+          [ "$status" = "200" ]

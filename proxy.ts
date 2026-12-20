@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { buildCsp, generateNonce } from "@/src/lib/csp";
+import { webAnalyticsToken } from "@/src/lib/site";
 
 /**
  * Generates a fresh CSP nonce for every page request. Next.js reads the nonce from the
@@ -10,6 +11,8 @@ export function proxy(request: NextRequest) {
   const csp = buildCsp(nonce, {
     dev: process.env.NODE_ENV === "development",
     https: request.nextUrl.protocol === "https:",
+    turnstile: Boolean(process.env.TURNSTILE_SITE_KEY?.trim() && process.env.TURNSTILE_SECRET_KEY?.trim()),
+    webAnalytics: webAnalyticsToken() !== null,
   });
 
   const requestHeaders = new Headers(request.headers);

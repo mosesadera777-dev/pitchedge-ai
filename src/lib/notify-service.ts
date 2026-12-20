@@ -1,0 +1,87 @@
+import "server-only";
+import { getDb, isDatabaseConfigured } from "./db";
+import type { ArchivedSlip } from "./settlement";
+import { gradeArchivedSlips, toArchivedSlip, type Sql } from "./settlement-service";
+import { getSlips } from "./slips-service";
+import { getTelegramConfig, sendTelegram, slipMessage, slipResultMessage, type TelegramConfig } from "./telegram";
+
+/** Graded slips older than this are never announced (e.g. on first setup). */
+const RESULT_LOOKBACK_HOURS = 48;
+/** At most this many posts per run, so a backlog can't flood the channel. */
+export const MAX_POSTS_PER_RUN = 4;
+
+export interface NotifyDeps {
+  sql?: Sql;
+  telegram?: TelegramConfig | null;
+  siteUrl: string;
+  now?: Date;
+  fetchImpl?: typeof fetch;
+  loadSlips?: typeof getSlips;
+  grade?: typeof gradeArchivedSlips;
+}
+
+export interface NotifySummary {
+  posted: string[];
+  skipped: string[];
+  failed: string[];
+}
+
+/**
+ * Posts what is due to Telegram, once each: the current Daily Top-5 and Safe Weekly
+ * slips (live data only) and the result of every slip graded in the last 48 h. Each post
+ * is claimed in `notifications` first and released if Telegram refuses it.
+ */
+export async function runTelegramNotifications(deps: NotifyDeps): Promise<NotifySummary> {
+  const telegram = deps.telegram === undefined ? getTelegramConfig() : deps.telegram;
+  if (!telegram) throw new Error("Telegram is not configured");
+  if (!deps.sql && !isDatabaseConfigured()) throw new Error("Database is not configured");
+  const sql = deps.sql ?? (getDb() as unknown as Sql);
+  const now = deps.now ?? new Date();
+  const summary: NotifySummary = { posted: [], skipped: [], failed: [] };
+
+  const post = async (key: string, text: string) => {
+    if (summary.posted.length + summary.failed.length >= MAX_POSTS_PER_RUN) {
+      summary.skipped.push(key);
+      return;
+    }
+    const claimed = await sql`INSERT INTO notifications (key) VALUES (${key}) ON CONFLICT (key) DO NOTHING RETURNING key`;
+    if (claimed.length === 0) return; // already posted
+    try {
+      await sendTelegram(telegram, text, deps.fetchImpl);
+      summary.posted.push(key);
+    } catch (err) {
+      await sql`DELETE FROM notifications WHERE key = ${key}`;
+      console.error("[telegram] post failed:", err);
+      summary.failed.push(key);
+    }
+  };
+
+  // 1. Results first: they are time-sensitive and short.
+  try {
+    await (deps.grade ?? gradeArchivedSlips)({ sql });
+  } catch (err) {
+    console.error("[telegram] slip grading failed:", err);
+  }
+  const since = new Date(now.getTime() - RESULT_LOOKBACK_HOURS * 3600_000).toISOString();
+  const graded = await sql`
+    SELECT id, kind, period_key, slip, leg_results, generated_at, graded_at
+    FROM slip_snapshots
+    WHERE status <> 'PENDING' AND graded_at >= ${since}
+    ORDER BY graded_at ASC
+    LIMIT 10
+  `;
+  for (const s of graded.map(toArchivedSlip).filter((x): x is ArchivedSlip => x !== null)) {
+    await post(`result:${s.kind}:${s.key}`, slipResultMessage(s, deps.siteUrl));
+  }
+
+  // 2. Today's and this week's slips, live data only.
+  const slips = await (deps.loadSlips ?? getSlips)({}, { now: () => now });
+  if (slips.source === "live") {
+    for (const slip of [slips.daily, slips.weekly]) {
+      if (slip.legs.length) await post(`slip:${slip.kind}:${slip.key}`, slipMessage(slip, deps.siteUrl));
+    }
+  } else {
+    summary.skipped.push("slips (not live data)");
+  }
+  return summary;
+}

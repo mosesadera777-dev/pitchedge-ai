@@ -89,3 +89,12 @@ CREATE TABLE IF NOT EXISTS forecast_log (
 CREATE INDEX IF NOT EXISTS forecast_log_pending_idx
   ON forecast_log (kickoff) WHERE outcome IS NULL;
 CREATE INDEX IF NOT EXISTS forecast_log_kickoff_idx ON forecast_log (kickoff DESC);
+
+-- Added in v0.14: one row per Telegram post (daily/weekly slip, graded slip result), so
+-- the scheduled notifier never posts the same thing twice. A row is claimed before
+-- sending and deleted again if the send fails, so the next run retries it.
+CREATE TABLE IF NOT EXISTS notifications (
+  key        TEXT        PRIMARY KEY,
+  channel    TEXT        NOT NULL DEFAULT 'telegram',
+  sent_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);

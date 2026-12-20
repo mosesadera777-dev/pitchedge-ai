@@ -52,6 +52,13 @@ export default function MethodologyPage() {
           compared against on the Analytics page, because the closing market is the sharpest public forecast.
         </p>
         <p>
+          <strong>Second opinion and weather.</strong> Next to our forecast, the match view shows ClubElo&apos;s
+          independent probabilities (ClubElo rates clubs across all competitions and many seasons) and flags matches
+          where the two differ by ten points or more. Within three days of kickoff it also shows the forecast weather
+          at the stadium from Open-Meteo. Neither changes our probabilities; both are stored with each logged
+          forecast so they can be evaluated on real results.
+        </p>
+        <p>
           <strong>Rest, Elo and calibration.</strong> Teams on fewer than four days&apos; rest can have their expected
           goals adjusted, and the forecast can be blended with an Elo rating model. Each of these, and an isotonic
           calibration, is switched on only if it lowers log-loss on the most recent 30% of backtest matches when chosen

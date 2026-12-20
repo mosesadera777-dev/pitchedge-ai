@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Check, ClipboardCopy, Download, Info, LoaderCircle, Sparkles, Trophy, Wand2 } from "lucide-react";
 import { ApiError, fetchJson } from "../hooks/use-api";
 import { useCopy } from "../hooks/use-copy";
@@ -16,6 +16,7 @@ import {
   type Outcome,
 } from "../lib/jackpot";
 import ResponsibleBanner from "./ui/ResponsibleBanner";
+import TurnstileWidget, { type TurnstileHandle } from "./TurnstileWidget";
 
 /** Suggestions only — any operator or custom jackpot name can be typed. */
 const OPERATOR_PRESETS = [
@@ -259,8 +260,13 @@ function Summary({ result }: { result: AnalyzeResponse }) {
   );
 }
 
-export default function JackpotsView() {
+export default function JackpotsView({ turnstileSiteKey = null }: { turnstileSiteKey?: string | null }) {
   const [mode] = useDataMode();
+  // Bot check (only when Turnstile is configured, and only for live analyses).
+  const [humanToken, setHumanToken] = useState<string | null>(null);
+  const [humanVerified, setHumanVerified] = useState(false);
+  const turnstileRef = useRef<TurnstileHandle>(null);
+  const needsHuman = Boolean(turnstileSiteKey) && mode !== "demo";
   const ids = { operator: useId(), size: useId(), text: useId() };
   const [operator, setOperator] = useState("");
   const [size, setSize] = useState(13);
@@ -299,6 +305,10 @@ export default function JackpotsView() {
       setError("Add at least one fixture, one per line: “Home vs Away”.");
       return;
     }
+    if (needsHuman && !humanVerified && !humanToken) {
+      setError("Checking you're human — this takes a second. Try again in a moment.");
+      return;
+    }
     setBusy("analyze");
     setError(null);
     try {
@@ -309,12 +319,17 @@ export default function JackpotsView() {
           operator: operator.trim() || undefined,
           fixtures: parsed.fixtures,
           demo: mode === "demo",
+          ...(needsHuman && humanToken ? { turnstileToken: humanToken } : {}),
         }),
       });
       setResult(data);
+      if (needsHuman) setHumanVerified(true);
     } catch (err) {
+      if (err instanceof ApiError && err.status === 403 && (err.body as { challenge?: boolean } | null)?.challenge) setHumanVerified(false);
       setError(err instanceof ApiError && err.status < 500 ? err.message : "Analysis failed. Please try again.");
     } finally {
+      // Tokens are single-use: fetch a fresh one for the next analysis.
+      if (needsHuman) turnstileRef.current?.reset();
       setBusy(null);
     }
   };
@@ -411,6 +426,7 @@ export default function JackpotsView() {
             {busy === "analyze" ? <LoaderCircle size={15} className="animate-spin" /> : <Sparkles size={15} />} Analyze jackpot
           </button>
         </div>
+        {needsHuman && turnstileSiteKey ? <TurnstileWidget ref={turnstileRef} siteKey={turnstileSiteKey} onToken={setHumanToken} /> : null}
         {error && <p role="alert" className="text-xs text-rose-300">{error}</p>}
       </section>
 

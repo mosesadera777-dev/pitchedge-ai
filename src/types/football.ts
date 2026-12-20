@@ -103,6 +103,8 @@ export interface ForecastFeatures {
   xgWeight: number;
   restAdjusted: boolean;
   calibrated: boolean;
+  /** ClubElo's 1X2 for the same match (second opinion, logged for comparison; not an input). */
+  clubElo?: { home: number; draw: number; away: number };
 }
 
 export interface FootballMatch {
@@ -141,6 +143,8 @@ export interface FootballMatch {
   reasons?: string[];
   /** Model inputs for this fixture (live Dixon-Coles only); logged for the forward test. */
   features?: ForecastFeatures;
+  /** ClubElo's independent 1X2 forecast (0–1), when ClubElo lists the fixture. */
+  clubElo?: { home: number; draw: number; away: number };
   homeStrength?: TeamStrength;
   awayStrength?: TeamStrength;
   dataQuality: "full" | "partial";
