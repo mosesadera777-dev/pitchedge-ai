@@ -21,7 +21,7 @@ import type {
  * Outputs are statistical estimates for information only — never guarantees.
  */
 
-export const MODEL_VERSION = "2.1.0";
+export const MODEL_VERSION = "2.2.0";
 
 export const HOME_ADVANTAGE = 0.3; // rating points
 const SLOPE = 0.95; // k

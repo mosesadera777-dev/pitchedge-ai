@@ -11,7 +11,7 @@ import { fixtureForecast, type LeagueModel } from "./forecast";
 import { TABLE_COMPETITION_CODES } from "./leagues";
 import { restBefore } from "./match-context";
 import type { ModelDecision } from "./model-evaluation";
-import { MIN_WEIGHTED_GAMES, getLeagueModel, getLeagueResults, getModelDecision } from "./model-service";
+import { MIN_WEIGHTED_GAMES, getEnrichedResults, getLeagueModel, getLeagueResults, getModelDecision } from "./model-service";
 import { predictFromScoreline, predictMatch, strengthFromStanding } from "./prediction";
 import { getCompetitionTables } from "./standings-service";
 import type { FootballMatch, ForecastFeatures, MatchesResponse, TeamStrength } from "../types/football";
@@ -50,6 +50,7 @@ function scorelinePrediction(m: RawFixture, homeName: string, awayName: string, 
     awayRest: rest.away === null ? null : Number(rest.away.toFixed(2)),
     eloDiff: Math.round(f.eloDiff),
     eloWeight: ctx.decision.elo.weight,
+    xgWeight: ctx.decision.xg?.weight ?? 0,
     restAdjusted: f.restAdjusted,
     calibrated: Boolean(ctx.decision.calibration.adopted),
   };
@@ -150,7 +151,8 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
     const contexts = new Map<string, ModelContext>();
     for (const code of codes) {
       const results = await getLeagueResults(code, budget);
-      const model = results ? getLeagueModel(code, results) : null;
+      const enriched = results ? await getEnrichedResults(code, results) : null;
+      const model = enriched ? getLeagueModel(code, enriched.results, new Date(), decision.xg?.weight ?? 0) : null;
       if (results && model) contexts.set(code, { model, decision, results, schedule });
     }
 

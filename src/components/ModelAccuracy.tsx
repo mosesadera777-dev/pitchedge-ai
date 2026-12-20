@@ -11,7 +11,7 @@ const pct = (v: number) => (Number.isFinite(v) ? `${Math.round(v * 100)}%` : "�
 /** Green when the scoreline model beats the comparison (lower is better). */
 const tone = (model: number, other: number) => (model < other ? "text-emerald-300" : "text-amber-300");
 
-function Row({ label, n, model, baseline, baseRate, elo, strong }: { label: string; n: number; model: Scores; baseline: Scores; baseRate: Scores; elo?: Scores; strong?: boolean }) {
+function Row({ label, n, model, baseline, baseRate, elo, market, strong }: { label: string; n: number; model: Scores; baseline: Scores; baseRate: Scores; elo?: Scores; market?: { n: number; model: Scores; market: Scores }; strong?: boolean }) {
   return (
     <tr className={`border-b border-slate-800/40 last:border-0 ${strong ? "font-semibold" : ""}`}>
       <td className="py-2 text-slate-200">{label}</td>
@@ -20,6 +20,12 @@ function Row({ label, n, model, baseline, baseRate, elo, strong }: { label: stri
       <td className="py-2 text-right text-slate-400">{f3(baseline.logLoss)}</td>
       <td className="hidden py-2 text-right text-slate-400 md:table-cell">{elo ? f3(elo.logLoss) : "—"}</td>
       <td className="hidden py-2 text-right text-slate-500 sm:table-cell">{f3(baseRate.logLoss)}</td>
+      <td
+        className="hidden py-2 text-right text-sky-300 md:table-cell"
+        title={market ? `Bookmakers' de-vigged closing odds on ${market.n} of these matches (model on the same matches: ${f3(market.model.logLoss)})` : undefined}
+      >
+        {market ? f3(market.market.logLoss) : "—"}
+      </td>
       <td className={`py-2 text-right ${tone(model.brier, baseline.brier)}`}>{f3(model.brier)}</td>
       <td className="hidden py-2 text-right text-slate-400 sm:table-cell">{f3(baseline.brier)}</td>
       <td className="py-2 text-right text-slate-200">{pct(model.accuracy)}</td>
@@ -37,7 +43,7 @@ export default function ModelAccuracy() {
         <div>
           <h2 className="text-sm font-semibold text-white">Model accuracy (walk-forward backtest)</h2>
           <p className="text-[11px] text-slate-500">
-            Every match predicted only from results before it. Log-loss and Brier score: lower is better. Compared with the previous ratings model and naive home/draw/away base rates.
+            Every match predicted only from results before it. Log-loss and Brier score: lower is better. Compared with the previous ratings model and naive home/draw/away base rates, and — where Football-Data.co.uk has closing odds — the bookmakers&apos; de-vigged closing prices, the sharpest public benchmark.
           </p>
         </div>
       </div>
@@ -55,7 +61,7 @@ export default function ModelAccuracy() {
               <p className="text-xs text-slate-400">Backtests are still being prepared — check back in a few minutes.</p>
             ) : (
               <div className="overflow-x-auto">
-                <table className="w-full min-w-[520px] text-xs tabular-nums">
+                <table className="w-full min-w-[560px] text-xs tabular-nums">
                   <thead className="text-[11px] text-slate-500">
                     <tr className="border-b border-slate-800/80">
                       <th scope="col" className="py-2 text-left font-medium">League</th>
@@ -64,6 +70,7 @@ export default function ModelAccuracy() {
                       <th scope="col" className="py-2 text-right font-medium">Old</th>
                       <th scope="col" className="hidden py-2 text-right font-medium md:table-cell">Elo</th>
                       <th scope="col" className="hidden py-2 text-right font-medium sm:table-cell">Base rate</th>
+                      <th scope="col" className="hidden py-2 text-right font-medium md:table-cell" title="Bookmakers' closing odds (Football-Data.co.uk), the sharpest public benchmark">Market</th>
                       <th scope="col" className="py-2 text-right font-medium">Brier</th>
                       <th scope="col" className="hidden py-2 text-right font-medium sm:table-cell">Old</th>
                       <th scope="col" className="py-2 text-right font-medium">Fav. won</th>
@@ -71,10 +78,10 @@ export default function ModelAccuracy() {
                   </thead>
                   <tbody>
                     {data.leagues.map((l) => (
-                      <Row key={l.code} label={l.name} n={l.summary.n} model={l.summary.model} baseline={l.summary.baseline} baseRate={l.summary.baseRate} elo={l.summary.elo} />
+                      <Row key={l.code} label={l.name} n={l.summary.n} model={l.summary.model} baseline={l.summary.baseline} baseRate={l.summary.baseRate} elo={l.summary.elo} market={l.summary.market} />
                     ))}
                     {data.pooled && data.leagues.length > 1 && (
-                      <Row label="All leagues" n={data.pooled.n} model={data.pooled.model} baseline={data.pooled.baseline} baseRate={data.pooled.baseRate} elo={data.pooled.elo} strong />
+                      <Row label="All leagues" n={data.pooled.n} model={data.pooled.model} baseline={data.pooled.baseline} baseRate={data.pooled.baseRate} elo={data.pooled.elo} market={data.pooled.market} strong />
                     )}
                   </tbody>
                 </table>
@@ -99,9 +106,11 @@ export default function ModelAccuracy() {
 
             <p className="text-[11px] leading-relaxed text-slate-500">
               Live forecast = Dixon-Coles
+              {data.decision.xg?.weight ? ` on ${Math.round((1 - data.decision.xg.weight) * 100)}% goals / ${Math.round(data.decision.xg.weight * 100)}% xG` : ""}
               {data.decision.rest.adopted ? " with short-rest adjustment" : ""}
               {data.decision.elo.weight > 0 ? `, ${Math.round(data.decision.elo.weight * 100)}% Elo blend` : ""}
               {data.decision.calibration.adopted ? ", isotonic-calibrated" : ""}. Each step is adopted only if it lowers log-loss on the most recent 30% of backtest matches.
+              {data.decision.xg ? ` xG: ${data.decision.xg.reason}.` : ""}
               {" "}Rest: {data.decision.rest.reason}. Elo: {data.decision.elo.reason}. Calibration: {data.decision.calibration.reason}
               {data.decision.calibration.holdout ? ` (${f3(data.decision.calibration.holdout.raw)} raw vs ${f3(data.decision.calibration.holdout.calibrated)} calibrated, ${data.decision.calibration.holdout.n} matches)` : ""}.
               {data.pending.length ? ` Still loading: ${data.pending.join(", ")}.` : ""} Past accuracy does not guarantee future results.

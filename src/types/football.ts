@@ -99,6 +99,8 @@ export interface ForecastFeatures {
   /** Elo gap including home advantage. */
   eloDiff: number;
   eloWeight: number;
+  /** Share of xG in the strength fit (0 = goals only). */
+  xgWeight: number;
   restAdjusted: boolean;
   calibrated: boolean;
 }

@@ -44,6 +44,14 @@ export default function MethodologyPage() {
           predicted in advance, compared with a naive home/draw/away split. Postponed and cancelled matches are left out.
         </p>
         <p>
+          <strong>Expected goals and the market.</strong> For the eight main leagues we also read the free match
+          files from Football-Data.co.uk: shot-based expected goals (xG) and bookmakers&apos; closing odds. Team
+          strengths can be fitted on a blend of goals and xG (30%, 50% or 70% xG), which is less noisy than goals
+          alone; the blend is used only if it lowers log-loss on the most recent matches that have xG. The closing
+          odds, with the bookmaker margin removed, are never a model input: they are the benchmark the backtest is
+          compared against on the Analytics page, because the closing market is the sharpest public forecast.
+        </p>
+        <p>
           <strong>Rest, Elo and calibration.</strong> Teams on fewer than four days&apos; rest can have their expected
           goals adjusted, and the forecast can be blended with an Elo rating model. Each of these, and an isotonic
           calibration, is switched on only if it lowers log-loss on the most recent 30% of backtest matches when chosen
@@ -120,7 +128,8 @@ export default function MethodologyPage() {
 
       <LegalSection title="Known limitations">
         <ul>
-          <li>The model uses goals and results (and, for jackpots, bookmaker prices) — no shot-level expected-goals (xG) data, lineups, injuries or rest days yet.</li>
+          <li>Expected goals come from Football-Data.co.uk and cover the eight main leagues from the 2026/27 season only; other competitions use goals alone. Injuries and lineups are shown but not modelled.</li>
+          <li>On the backtest, bookmakers&apos; closing odds are still more accurate than the model. Treat a big gap between our probability and the market as a prompt to check the news, not as an edge.</li>
           <li>Cup and European fixtures are not modelled; early-season ratings rest on few games.</li>
           <li>Outputs are estimates for information and education. They are not betting or financial advice.</li>
         </ul>

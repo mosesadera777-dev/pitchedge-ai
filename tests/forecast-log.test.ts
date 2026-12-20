@@ -39,7 +39,7 @@ beforeEach(() => resetSharedCache());
 
 describe("forecast rows", () => {
   it("logs only live fixtures that haven't kicked off, with exact probabilities", () => {
-    const features = { probs: { home: 0.503, draw: 0.262, away: 0.235 }, homeRest: 3, awayRest: 6.5, eloDiff: 120, eloWeight: 0.2, restAdjusted: true, calibrated: false };
+    const features = { probs: { home: 0.503, draw: 0.262, away: 0.235 }, homeRest: 3, awayRest: 6.5, eloDiff: 120, eloWeight: 0.2, xgWeight: 0.3, restAdjusted: true, calibrated: false };
     const rows = rowsFromMatches(
       [
         match({ features }),
