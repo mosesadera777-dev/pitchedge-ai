@@ -146,6 +146,8 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
 
   try {
     const fixtures = await fetchFixtures(FIXTURE_WINDOW_DAYS);
+    // Started now so a slow ClubElo overlaps the tables/model work (never throws).
+    const clubEloPending = getClubEloFixtures({ cache: getSharedCache() });
     // Load the table of every competition that has fixtures this week (Eredivisie,
     // Primeira Liga, Championship… as well as the top five), not just the five
     // standings tabs — otherwise those fixtures fall back to league-average priors.
@@ -172,7 +174,7 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
       if (results && model) contexts.set(code, { model, decision, results, schedule });
     }
 
-    const clubElo = await getClubEloFixtures({ cache: getSharedCache() });
+    const clubElo = await clubEloPending;
     const matches = fixtures
       .map((f) => withClubElo(toMatch(f, strengths, contexts.get(f.competition?.code ?? "")), clubElo))
       .sort((a, b) => a.kickoff.localeCompare(b.kickoff))

@@ -309,6 +309,22 @@ describe("ClubElo second opinion", () => {
     expect(await getClubEloFixtures({ cache: cache2, fetchImpl: down })).toEqual([]);
     expect(down).toHaveBeenCalledTimes(1);
   });
+
+  it("treats an unreachable ClubElo as an outage: a warning, not an error", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const timeout = vi.fn(async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    }) as unknown as typeof fetch;
+    const cache = createLayeredCache([memoryLayer()]);
+    expect(await getClubEloFixtures({ cache, fetchImpl: timeout })).toEqual([]);
+    expect(await getClubEloFixtures({ cache, fetchImpl: timeout })).toEqual([]);
+    expect(timeout).toHaveBeenCalledTimes(1);
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).toHaveBeenCalledWith("[clubelo] unreachable, retrying in 6 h:", "TimeoutError");
+    error.mockRestore();
+    warn.mockRestore();
+  });
 });
 
 /* ---------------- Telegram ---------------- */
