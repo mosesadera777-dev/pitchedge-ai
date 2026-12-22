@@ -7,6 +7,7 @@ import { formatKickoff } from "../lib/format";
 import type { FootballMatch } from "../types/football";
 import EvEdgeCalculator from "./EvEdgeCalculator";
 import ProbabilityBar from "./ProbabilityBar";
+import { useTilt } from "./motion/useTilt";
 
 function TeamRow({ code, name, score }: { code: string; name: string; score?: number | null }) {
   return (
@@ -27,12 +28,14 @@ export default function MatchCard({ match, onSelect }: { match: FootballMatch; o
   const [evOpen, setEvOpen] = useState(false);
   const panelId = useId();
   const canPrice = match.status === "scheduled";
+  const tilt = useTilt<HTMLDivElement>(4);
 
   return (
     <div
+      ref={tilt}
       data-reveal
       data-flip-id={match.id}
-      className="surface rounded-xl border border-slate-800 transition duration-300 hover:-translate-y-0.5 hover:border-slate-700 hover:shadow-[0_12px_30px_-18px_rgb(0_0_0/0.9)]"
+      className="surface spotlight rounded-xl border border-slate-800 transition-[border-color,box-shadow] duration-300 hover:border-slate-700 hover:shadow-[0_24px_40px_-24px_rgb(0_0_0/0.95)]"
     >
       <button
         type="button"

@@ -13,18 +13,20 @@ export default function Reveal({ children, deps = [], className }: { children: R
 
   useGSAP(
     () => {
-      if (prefersReducedMotion() || !root.current) return;
+      if (!root.current) return;
+      // Reduced motion: items fade in place, bars don't grow.
+      const still = prefersReducedMotion();
       const items = gsap.utils.toArray<HTMLElement>("[data-reveal]:not([data-revealed])", root.current);
       if (items.length === 0) return;
-      gsap.set(items, { autoAlpha: 0, y: 18 });
+      gsap.set(items, { autoAlpha: 0, y: still ? 0 : 40, scale: still ? 1 : 0.98 });
       ScrollTrigger.batch(items, {
         start: "top 92%",
         once: true,
         onEnter: (batch) => {
           for (const el of batch) (el as HTMLElement).dataset.revealed = "";
-          gsap.to(batch, { autoAlpha: 1, y: 0, duration: 0.55, stagger: 0.06, overwrite: true, clearProps: "transform,opacity,visibility" });
+          gsap.to(batch, { autoAlpha: 1, y: 0, scale: 1, duration: 0.9, ease: "expo.out", stagger: 0.08, overwrite: true, clearProps: "y,scale,opacity,visibility" });
           const bars = batch.flatMap((el) => gsap.utils.toArray<HTMLElement>("[data-bar]", el));
-          if (bars.length) gsap.from(bars, { scaleX: 0, transformOrigin: "left center", duration: 0.9, ease: "expo.out", stagger: 0.03, delay: 0.1 });
+          if (bars.length && !still) gsap.from(bars, { scaleX: 0, transformOrigin: "left center", duration: 0.9, ease: "expo.out", stagger: 0.03, delay: 0.1 });
         },
       });
       ScrollTrigger.refresh();
