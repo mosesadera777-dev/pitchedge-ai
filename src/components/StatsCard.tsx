@@ -10,7 +10,7 @@ interface StatsCardProps {
 
 export default function StatsCard({ title, value, description, loading }: StatsCardProps) {
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/50 px-4 py-3.5">
+    <div data-reveal className="surface rounded-xl border border-slate-800 px-4 py-3.5 transition duration-300 hover:border-slate-700">
       <div className="text-xs text-slate-400">{title}</div>
       {loading ? (
         <Skeleton className="mt-2 h-7 w-16" />

@@ -2,18 +2,30 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect } from "react";
-import { ChartColumn, History, LayoutDashboard, Settings, Table2, Ticket, Trophy, Users, X } from "lucide-react";
+import { useEffect, useRef } from "react";
+import { X } from "lucide-react";
+import { gsap, prefersReducedMotion, useGSAP } from "../lib/motion";
+import {
+  AnalyticsIcon,
+  BetslipsIcon,
+  BrandMark,
+  FixturesIcon,
+  JackpotsIcon,
+  PlayersIcon,
+  RecordIcon,
+  SettingsIcon,
+  StandingsIcon,
+} from "./icons/NavIcons";
 
 export const NAV_ITEMS = [
-  { href: "/", label: "Fixtures", icon: LayoutDashboard },
-  { href: "/standings", label: "Standings", icon: Table2 },
-  { href: "/analytics", label: "Analytics", icon: ChartColumn },
-  { href: "/players", label: "Player props", icon: Users },
-  { href: "/betslips", label: "Betslips", icon: Ticket },
-  { href: "/jackpots", label: "Jackpots", icon: Trophy },
-  { href: "/history", label: "Track record", icon: History },
-  { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/", label: "Fixtures", icon: FixturesIcon },
+  { href: "/standings", label: "Standings", icon: StandingsIcon },
+  { href: "/analytics", label: "Analytics", icon: AnalyticsIcon },
+  { href: "/players", label: "Player props", icon: PlayersIcon },
+  { href: "/betslips", label: "Betslips", icon: BetslipsIcon },
+  { href: "/jackpots", label: "Jackpots", icon: JackpotsIcon },
+  { href: "/history", label: "Track record", icon: RecordIcon },
+  { href: "/settings", label: "Settings", icon: SettingsIcon },
 ] as const;
 
 export function pageTitle(pathname: string): string {
@@ -27,17 +39,6 @@ export function pageTitle(pathname: string): string {
   return NAV_ITEMS.find((n) => n.href === pathname)?.label ?? "PitchEdge";
 }
 
-/** A plain pitch outline: halfway line and centre circle. */
-function BrandMark() {
-  return (
-    <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden className="shrink-0 text-emerald-400">
-      <rect x="1.5" y="5.5" width="27" height="19" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
-      <line x1="15" y1="5.5" x2="15" y2="24.5" stroke="currentColor" strokeWidth="1.6" />
-      <circle cx="15" cy="15" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.6" />
-    </svg>
-  );
-}
-
 interface SidebarProps {
   mobileOpen: boolean;
   onCloseMobile: () => void;
@@ -45,6 +46,30 @@ interface SidebarProps {
 
 export default function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
   const pathname = usePathname();
+  const nav = useRef<HTMLElement>(null);
+  const indicator = useRef<HTMLSpanElement>(null);
+  const placed = useRef(false);
+
+  // The active marker glides to the current page (snaps on first paint and for reduced motion).
+  useGSAP(
+    () => {
+      const active = nav.current?.querySelector<HTMLElement>('[aria-current="page"]');
+      const mark = indicator.current;
+      if (!mark) return;
+      if (!active) {
+        gsap.to(mark, { autoAlpha: 0, duration: 0.2 });
+        return;
+      }
+      const to = { y: active.offsetTop, height: active.offsetHeight, autoAlpha: 1 };
+      if (!placed.current || prefersReducedMotion()) {
+        gsap.set(mark, to);
+        placed.current = true;
+      } else {
+        gsap.to(mark, { ...to, duration: 0.45, ease: "expo.out" });
+      }
+    },
+    { dependencies: [pathname], scope: nav }
+  );
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -75,7 +100,7 @@ export default function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
       >
         <div className="flex items-center justify-between px-2 pb-6">
           <Link href="/" onClick={onCloseMobile} className="flex items-center gap-3">
-            <BrandMark />
+            <BrandMark className="shrink-0 text-emerald-400" />
             <div className="leading-tight">
               <div className="text-[15px] font-semibold tracking-tight text-white">PitchEdge</div>
               <div className="text-[11px] text-slate-500">Football probabilities</div>
@@ -91,7 +116,12 @@ export default function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-0.5">
+        <nav ref={nav} className="relative flex-1 space-y-0.5">
+          <span
+            ref={indicator}
+            aria-hidden
+            className="pointer-events-none invisible absolute left-0 right-0 top-0 rounded-lg bg-slate-800/70 shadow-[inset_2px_0_0_var(--color-emerald-400)]"
+          />
           {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
             const active = pathname === href;
             return (
@@ -100,13 +130,14 @@ export default function Sidebar({ mobileOpen, onCloseMobile }: SidebarProps) {
                 href={href}
                 onClick={onCloseMobile}
                 aria-current={active ? "page" : undefined}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                  active
-                    ? "bg-slate-800/70 text-white"
-                    : "text-slate-400 hover:bg-slate-900 hover:text-slate-100"
+                className={`group relative flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60 ${
+                  active ? "text-white" : "text-slate-400 hover:bg-slate-900/80 hover:text-slate-100"
                 }`}
               >
-                <Icon size={16} className={active ? "text-emerald-400" : undefined} />
+                <Icon
+                  size={18}
+                  className={`transition-transform duration-300 group-hover:-translate-y-px ${active ? "text-emerald-400" : "text-slate-500 group-hover:text-slate-300"}`}
+                />
                 {label}
               </Link>
             );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { CalendarDays, Search, SearchX, TriangleAlert } from "lucide-react";
 import { useMatches } from "../hooks/use-api";
 import { getMatchCounts } from "../lib/analytics";
@@ -9,7 +9,9 @@ import { localDayKey, relativeDayLabel } from "../lib/format";
 import type { FootballMatch, MatchCategory } from "../types/football";
 import MatchCard from "./MatchCard";
 import MatchDetail from "./MatchDetail";
-import StatsCard from "./StatsCard";
+import MatchdayHero from "./MatchdayHero";
+import Reveal from "./motion/Reveal";
+import { Flip, ScrollTrigger, gsap, prefersReducedMotion, useGSAP } from "../lib/motion";
 import { MatchCardSkeleton } from "./ui/Skeleton";
 import { EmptyState, ErrorState } from "./ui/States";
 
@@ -37,6 +39,14 @@ export default function Dashboard() {
   const [tier, setTier] = useState<MatchCategory | "all">("all");
   const [selected, setSelected] = useState<FootballMatch | null>(null);
   const closeDetail = useCallback(() => setSelected(null), []);
+  const grid = useRef<HTMLDivElement>(null);
+  const flipState = useRef<ReturnType<typeof Flip.getState> | null>(null);
+
+  /** Records card positions before a filter change, so the re-layout can be animated (GSAP Flip). */
+  const withFlip = <T,>(apply: (v: T) => void) => (v: T) => {
+    if (grid.current && !prefersReducedMotion()) flipState.current = Flip.getState(grid.current.querySelectorAll("[data-flip-id]"));
+    apply(v);
+  };
 
   const matches = useMemo(() => data?.matches ?? [], [data]);
   const counts = getMatchCounts(matches);
@@ -73,6 +83,26 @@ export default function Dashboard() {
 
   const loading = isLoading && !data;
 
+  useGSAP(
+    () => {
+      const state = flipState.current;
+      flipState.current = null;
+      if (!state || !grid.current) return;
+      Flip.from(state, {
+        targets: grid.current.querySelectorAll("[data-flip-id]"),
+        duration: 0.45,
+        ease: "power3.inOut",
+        stagger: 0.012,
+        absolute: true,
+        prune: true,
+        onEnter: (els) => gsap.fromTo(els, { autoAlpha: 0, scale: 0.97 }, { autoAlpha: 1, scale: 1, duration: 0.35, delay: 0.1 }),
+        onLeave: (els) => gsap.to(els, { autoAlpha: 0, scale: 0.97, duration: 0.2 }),
+        onComplete: () => ScrollTrigger.refresh(),
+      });
+    },
+    { dependencies: [filtered], scope: grid }
+  );
+
   return (
     <div className="space-y-6">
       {data && data.source !== "live" && (
@@ -85,14 +115,9 @@ export default function Dashboard() {
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <StatsCard loading={loading} title="Fixtures analysed" value={counts.total} description="Next 7 days" />
-        <StatsCard loading={loading} title="Strong signals" value={counts.safe} description={CATEGORY_META.safe.description} />
-        <StatsCard loading={loading} title="Avg. confidence" value={`${avgConfidence}%`} description="Model certainty, not hit rate" />
-        <StatsCard loading={loading} title="No-edge games" value={counts.avoid} description="Flagged as too close to call" />
-      </div>
+      <MatchdayHero matches={matches} loading={loading} counts={counts} avgConfidence={avgConfidence} onSelect={setSelected} />
 
-      <div className="space-y-3 rounded-2xl border border-slate-800/80 bg-slate-900/40 p-3 sm:p-4">
+      <div className="surface z-10 space-y-3 lg:sticky lg:top-14 rounded-2xl border border-slate-800/80 p-3 backdrop-blur-md sm:p-4">
         <div className="flex flex-col gap-2 sm:flex-row">
           <label className="flex flex-1 items-center gap-2 rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 focus-within:border-emerald-500/60">
             <Search size={15} className="shrink-0 text-slate-500" />
@@ -100,7 +125,7 @@ export default function Dashboard() {
             <input
               type="search"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => withFlip(setQuery)(e.target.value)}
               placeholder="Search teams or leagues…"
               className="w-full bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none"
             />
@@ -109,7 +134,7 @@ export default function Dashboard() {
           <select
             id="league-filter"
             value={league}
-            onChange={(e) => setLeague(e.target.value)}
+            onChange={(e) => withFlip(setLeague)(e.target.value)}
             className="rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-sm text-slate-200 focus:border-emerald-500/60 focus:outline-none"
           >
             <option value="all">All leagues</option>
@@ -122,7 +147,7 @@ export default function Dashboard() {
               <button
                 key={d.id}
                 type="button"
-                onClick={() => setDateFilter(d.id)}
+                onClick={() => withFlip(setDateFilter)(d.id)}
                 aria-pressed={dateFilter === d.id}
                 className={`flex-1 whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition ${
                   dateFilter === d.id ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"
@@ -139,7 +164,7 @@ export default function Dashboard() {
             type="button"
             data-active={tier === "all"}
             aria-pressed={tier === "all"}
-            onClick={() => setTier("all")}
+            onClick={() => withFlip(setTier)("all")}
             className="shrink-0 rounded-full bg-slate-800/60 px-3 py-1 text-xs font-medium text-slate-300 transition hover:bg-slate-800 data-[active=true]:bg-white data-[active=true]:text-slate-950"
           >
             All · {counts.total}
@@ -150,7 +175,7 @@ export default function Dashboard() {
               type="button"
               data-active={tier === c}
               aria-pressed={tier === c}
-              onClick={() => setTier(c)}
+              onClick={() => withFlip(setTier)(c)}
               className={`shrink-0 rounded-full bg-slate-800/60 px-3 py-1 text-xs font-medium transition hover:bg-slate-800 ${CATEGORY_META[c].chip}`}
             >
               {CATEGORY_META[c].label} · {counts[c]}
@@ -185,7 +210,8 @@ export default function Dashboard() {
           }
         />
       ) : (
-        <div className="space-y-8">
+        <Reveal deps={[loading]}>
+        <div ref={grid} className="space-y-8">
           {groupByDay(filtered).map(([day, dayMatches]) => (
             <section key={day} aria-label={relativeDayLabel(dayMatches[0].kickoff)}>
               <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold text-slate-300">
@@ -200,6 +226,7 @@ export default function Dashboard() {
             </section>
           ))}
         </div>
+        </Reveal>
       )}
 
       {selected && <MatchDetail key={selected.id} match={selected} onClose={closeDetail} />}

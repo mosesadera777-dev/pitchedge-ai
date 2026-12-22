@@ -29,7 +29,11 @@ export default function MatchCard({ match, onSelect }: { match: FootballMatch; o
   const canPrice = match.status === "scheduled";
 
   return (
-    <div className="rounded-xl border border-slate-800 bg-slate-900/50 transition hover:border-slate-700">
+    <div
+      data-reveal
+      data-flip-id={match.id}
+      className="surface rounded-xl border border-slate-800 transition duration-300 hover:-translate-y-0.5 hover:border-slate-700 hover:shadow-[0_12px_30px_-18px_rgb(0_0_0/0.9)]"
+    >
       <button
         type="button"
         onClick={() => onSelect(match)}
@@ -73,7 +77,7 @@ export default function MatchCard({ match, onSelect }: { match: FootballMatch; o
         </div>
       </button>
       {canPrice && (
-        <div className="border-t border-slate-800/80 px-4 pb-3 pt-2 sm:px-5">
+        <div className="border-t border-dashed border-slate-800/80 px-4 pb-2.5 pt-1.5 sm:px-5">
           <button
             type="button"
             onClick={() => setEvOpen((o) => !o)}
@@ -82,7 +86,7 @@ export default function MatchCard({ match, onSelect }: { match: FootballMatch; o
             className="flex w-full items-center justify-between gap-2 rounded-md py-1 text-[11px] font-medium text-slate-400 transition hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400/60"
           >
             <span className="flex items-center gap-1.5">
-              <Calculator size={13} /> Compare with bookmaker odds
+              <Calculator size={13} aria-hidden /> Check a bookmaker price
             </span>
             <ChevronDown size={14} className={`transition ${evOpen ? "rotate-180" : ""}`} />
           </button>
