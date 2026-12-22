@@ -145,6 +145,26 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
   }
 
   try {
+    const res = await getSharedCache().getOrLoad(LIVE_MATCHES_KEY, { ttlSeconds: LIVE_TTL_SECONDS, staleSeconds: LIVE_STALE_SECONDS }, loadLiveMatches);
+    if (res.state !== "stale") return res.value;
+    const minutes = Math.max(1, Math.round((Date.now() - res.storedAt) / 60_000));
+    return { ...res.value, reason: `Live data is delayed; showing fixtures from ${minutes} min ago.` };
+  } catch (err) {
+    const reason =
+      err instanceof FootballDataError ? err.message : "Live data provider unavailable.";
+    console.error("[matches] live fetch failed:", err);
+    return demoResponse("demo-fallback", `${reason.replace(/\.?$/, ".")} Showing demo data instead.`);
+  }
+}
+
+/** Shared across instances, so every caller (matches, slips, players, jackpots, bot) reuses one fetch. */
+const LIVE_MATCHES_KEY = "matches:live:v1";
+const LIVE_TTL_SECONDS = 4 * 60;
+/** On an upstream failure (e.g. football-data.org's 10/min limit), serve the last live list for this long. */
+const LIVE_STALE_SECONDS = 6 * 3600;
+
+async function loadLiveMatches(): Promise<MatchesResponse> {
+  {
     const fixtures = await fetchFixtures(FIXTURE_WINDOW_DAYS);
     // Started now so a slow ClubElo overlaps the tables/model work (never throws).
     const clubEloPending = getClubEloFixtures({ cache: getSharedCache() });
@@ -190,10 +210,5 @@ export async function getMatches(options: { forceDemo?: boolean } = {}): Promise
       activeProviders: ["football-data.org", ...(matches.some((m) => m.clubElo) ? ["ClubElo"] : [])],
       matches,
     };
-  } catch (err) {
-    const reason =
-      err instanceof FootballDataError ? err.message : "Live data provider unavailable.";
-    console.error("[matches] live fetch failed:", err);
-    return demoResponse("demo-fallback", `${reason.replace(/\.?$/, ".")} Showing demo data instead.`);
   }
 }

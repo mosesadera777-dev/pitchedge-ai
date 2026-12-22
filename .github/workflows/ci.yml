@@ -101,3 +101,24 @@ jobs:
           done
           echo "::error::$base/api/health did not respond after deploy"
           exit 1
+      # Points the Telegram bot's webhook at this deploy and refreshes its command menu
+      # (idempotent). Needs CRON_SECRET; a failure here is reported but doesn't fail the deploy.
+      - name: Register Telegram bot webhook
+        if: steps.creds.outputs.ready == 'true'
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+          SITE_URL: ${{ vars.SITE_URL || secrets.SITE_URL }}
+          WORKERS_URL: ${{ steps.deploy.outputs.url }}
+        run: |
+          base="${SITE_URL:-$WORKERS_URL}"
+          base="${base%/}"
+          if [ -z "$CRON_SECRET" ] || [ -z "$base" ]; then
+            echo "CRON_SECRET or the site URL is not set; skipping."
+            exit 0
+          fi
+          status=$(curl -sS -o bot.json -w '%{http_code}' --max-time 60 -X POST \
+            -H "Authorization: Bearer $CRON_SECRET" "$base/api/telegram/setup" || echo 000)
+          echo "HTTP $status"; cat bot.json 2>/dev/null; echo
+          if [ "$status" != "200" ]; then
+            echo "::warning::Telegram webhook registration returned HTTP $status (see above)"
+          fi

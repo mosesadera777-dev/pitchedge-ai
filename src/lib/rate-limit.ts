@@ -9,7 +9,7 @@ import { getCloudflareContext } from "@opennextjs/cloudflare";
  * in-memory window per server instance / isolate, which is best-effort only.
  */
 
-export type RateLimitBucket = "login" | "write" | "analyze" | "report";
+export type RateLimitBucket = "login" | "write" | "analyze" | "report" | "bot";
 
 const LIMITS: Record<RateLimitBucket, { limit: number; windowSeconds: number; binding: string }> = {
   login: { limit: 5, windowSeconds: 60, binding: "LOGIN_RATE_LIMITER" },
@@ -18,6 +18,8 @@ const LIMITS: Record<RateLimitBucket, { limit: number; windowSeconds: number; bi
   analyze: { limit: 30, windowSeconds: 60, binding: "WRITE_RATE_LIMITER" },
   // Browser error reports (Sentry relay): same namespace, own keys.
   report: { limit: 10, windowSeconds: 60, binding: "WRITE_RATE_LIMITER" },
+  // Telegram bot commands, keyed per chat: same namespace, own keys.
+  bot: { limit: 20, windowSeconds: 60, binding: "WRITE_RATE_LIMITER" },
 };
 
 interface RateLimitBinding {
