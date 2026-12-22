@@ -56,7 +56,8 @@ export default function MatchdayHero({ matches, loading, counts, avgConfidence, 
   useEffect(() => setField(canRenderField()), []);
 
   const top = matches
-    .filter((m) => m.status === "scheduled" && (m.category === "safe" || m.category === "value"))
+    // Upcoming only: kickoff still ahead, even if the provider's status lags behind.
+    .filter((m) => m.status === "scheduled" && Date.parse(m.kickoff) > Date.now() && (m.category === "safe" || m.category === "value"))
     .sort((a, b) => b.confidence - a.confidence)
     .slice(0, 3);
 
