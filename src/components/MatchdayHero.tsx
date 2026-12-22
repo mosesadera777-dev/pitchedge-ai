@@ -51,12 +51,19 @@ function Stat({ label, value, suffix, hint }: { label: string; value: number; su
 export default function MatchdayHero({ matches, loading, counts, avgConfidence, onSelect }: HeroProps) {
   const root = useRef<HTMLElement>(null);
   const [field, setField] = useState(false);
-  // WebGL capability is only known in the browser; enabling it after mount keeps SSR and hydration identical.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => setField(canRenderField()), []);
+  // The clock and WebGL support are only known in the browser; reading them after mount keeps SSR and hydration identical.
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setField(canRenderField());
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 60_000);
+    return () => clearInterval(t);
+  }, []);
 
   const top = matches
-    .filter((m) => m.status === "scheduled" && (m.category === "safe" || m.category === "value"))
+    // Upcoming only: kickoff still ahead, even if the provider's status lags behind.
+    .filter((m) => m.status === "scheduled" && Date.parse(m.kickoff) > now && (m.category === "safe" || m.category === "value"))
     .sort((a, b) => b.confidence - a.confidence)
     .slice(0, 3);
 
