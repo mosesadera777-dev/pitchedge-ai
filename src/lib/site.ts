@@ -52,6 +52,13 @@ export function resolveSiteUrl(env: string | undefined, host: string | null, pro
   return "http://localhost:3000";
 }
 
+/** The site URL for a route handler, from SITE_URL or the request's own host. */
+export function siteUrlFromRequest(request: Request): string {
+  const url = new URL(request.url);
+  const proto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ?? url.protocol.replace(":", "");
+  return resolveSiteUrl(process.env.SITE_URL, request.headers.get("host") ?? url.host, proto);
+}
+
 export async function getSiteUrl(): Promise<string> {
   const { headers } = await import("next/headers");
   const h = await headers();

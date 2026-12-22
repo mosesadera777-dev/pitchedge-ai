@@ -180,3 +180,16 @@ export async function getLiveTrackRecord(deps: ForecastLogDeps = {}): Promise<Li
     throw err;
   }
 }
+
+const TRACK_RECORD_CACHE_KEY = "model:track-record:v1";
+export const TRACK_RECORD_TTL_SECONDS = 600;
+
+/** The live track record through the shared cache (database read at most every 10 minutes). */
+export async function getCachedLiveTrackRecord(): Promise<LiveTrackRecord> {
+  const { value } = await getSharedCache().getOrLoad(
+    TRACK_RECORD_CACHE_KEY,
+    { ttlSeconds: TRACK_RECORD_TTL_SECONDS, staleSeconds: 6 * 3600 },
+    () => getLiveTrackRecord()
+  );
+  return value;
+}

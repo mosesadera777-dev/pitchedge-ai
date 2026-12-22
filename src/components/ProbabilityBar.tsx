@@ -9,9 +9,9 @@ export default function ProbabilityBar({ match, size = "sm" }: { match: Football
         role="img"
         aria-label={`Home ${match.homeProbability}%, draw ${match.drawProbability}%, away ${match.awayProbability}%`}
       >
-        <div style={{ width: `${match.homeProbability}%` }} className="bg-emerald-400" />
-        <div style={{ width: `${match.drawProbability}%` }} className="bg-slate-500" />
-        <div style={{ width: `${match.awayProbability}%` }} className="bg-sky-400" />
+        <div style={{ width: `${match.homeProbability}%` }} className="bg-emerald-400" data-bar />
+        <div style={{ width: `${match.drawProbability}%` }} className="bg-slate-500" data-bar />
+        <div style={{ width: `${match.awayProbability}%` }} className="bg-sky-400" data-bar />
       </div>
       <div className={`mt-1.5 flex justify-between font-medium tabular-nums ${size === "lg" ? "text-xs" : "text-[11px]"}`}>
         <span className="text-emerald-300">
