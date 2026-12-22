@@ -10,8 +10,8 @@ export default function SplitHeading({ children, className, as: Tag = "h2" }: { 
   useGSAP(
     () => {
       if (!el.current || prefersReducedMotion()) return;
-      const split = SplitText.create(el.current, { type: "words", mask: "words", aria: "auto" });
-      gsap.from(split.words, { yPercent: 110, duration: 0.8, ease: "expo.out", stagger: 0.045 });
+      const split = SplitText.create(el.current, { type: "words,chars", mask: "words", aria: "auto" });
+      gsap.from(split.chars, { yPercent: 120, rotate: 6, duration: 1, ease: "expo.out", stagger: 0.018 });
       return () => split.revert();
     },
     { scope: el }

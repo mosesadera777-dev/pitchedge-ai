@@ -7,21 +7,22 @@ import { gsap, prefersReducedMotion, useGSAP } from "../lib/motion";
 import { formatKickoff } from "../lib/format";
 import type { FootballMatch } from "../types/football";
 import CountUp from "./motion/CountUp";
+import FixtureTicker from "./motion/FixtureTicker";
 import SplitHeading from "./motion/SplitHeading";
 import { Skeleton } from "./ui/Skeleton";
 
 const FieldCanvas = dynamic(() => import("./motion/FieldCanvas"), { ssr: false });
 
-function canRenderField(): boolean {
-  if (prefersReducedMotion()) return false;
-  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  if (conn?.saveData) return false;
+/** "live" animates, "still" draws one frame (reduced motion or Save-Data), "off" has no WebGL. */
+function fieldMode(): "live" | "still" | "off" {
   try {
     const c = document.createElement("canvas");
-    return Boolean(c.getContext("webgl2") ?? c.getContext("webgl"));
+    if (!(c.getContext("webgl2") ?? c.getContext("webgl"))) return "off";
   } catch {
-    return false;
+    return "off";
   }
+  const conn = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  return prefersReducedMotion() || conn?.saveData ? "still" : "live";
 }
 
 interface HeroProps {
@@ -50,12 +51,12 @@ function Stat({ label, value, suffix, hint }: { label: string; value: number; su
  */
 export default function MatchdayHero({ matches, loading, counts, avgConfidence, onSelect }: HeroProps) {
   const root = useRef<HTMLElement>(null);
-  const [field, setField] = useState(false);
+  const [field, setField] = useState<"live" | "still" | "off">("off");
   // The clock and WebGL support are only known in the browser; reading them after mount keeps SSR and hydration identical.
   const [now, setNow] = useState(0);
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setField(canRenderField());
+    setField(fieldMode());
     setNow(Date.now());
     const t = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(t);
@@ -69,9 +70,19 @@ export default function MatchdayHero({ matches, loading, counts, avgConfidence, 
 
   useGSAP(
     () => {
-      if (loading || prefersReducedMotion()) return;
-      gsap.from("[data-hero-item]", { autoAlpha: 0, y: 14, duration: 0.6, stagger: 0.07, delay: 0.15 });
-      gsap.from("[data-hero-pick]", { autoAlpha: 0, x: 18, duration: 0.6, stagger: 0.08, delay: 0.3 });
+      if (loading) return;
+      // Reduced motion: a plain fade, no travel.
+      const still = prefersReducedMotion();
+      gsap.fromTo(
+        "[data-hero-item]",
+        { autoAlpha: 0, y: still ? 0 : 24 },
+        { autoAlpha: 1, y: 0, duration: 0.8, stagger: 0.09, delay: 0.2, ease: "expo.out", clearProps: "opacity,visibility,transform" }
+      );
+      gsap.fromTo(
+        "[data-hero-pick]",
+        { autoAlpha: 0, x: still ? 0 : 40 },
+        { autoAlpha: 1, x: 0, duration: 0.9, stagger: 0.1, delay: 0.35, ease: "expo.out", clearProps: "opacity,visibility,transform" }
+      );
     },
     { scope: root, dependencies: [loading] }
   );
@@ -84,10 +95,11 @@ export default function MatchdayHero({ matches, loading, counts, avgConfidence, 
     >
       {/* Static backdrop: pitch lines and a soft green bloom. Always present; WebGL draws above it. */}
       <div aria-hidden className="hero-backdrop absolute inset-0 -z-20" />
-      {field && <FieldCanvas className="absolute inset-0 -z-10" />}
-      <div aria-hidden className="absolute inset-0 -z-10 bg-gradient-to-r from-slate-950 via-slate-950/80 to-slate-950/10" />
+      {field !== "off" && <FieldCanvas still={field === "still"} className="absolute inset-x-0 top-0 -z-10 h-[300px] lg:inset-0 lg:h-auto" />}
+      {/* Keeps the copy legible: from the bottom on phones (scene shows above), from the left on desktop. */}
+      <div aria-hidden className="absolute inset-0 -z-10 bg-[linear-gradient(to_bottom,transparent_0,transparent_150px,rgb(14_14_13/0.85)_300px,rgb(14_14_13)_100%)] lg:bg-gradient-to-r lg:from-slate-950/95 lg:from-0% lg:via-slate-950/55 lg:via-45% lg:to-transparent" />
 
-      <div className="grid gap-8 p-5 sm:p-7 lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10 lg:p-8">
+      <div className={`grid gap-8 p-5 sm:p-7 lg:min-h-[420px] ${field === "off" ? "" : "pt-48 sm:pt-52"} lg:grid-cols-[minmax(0,1fr)_320px] lg:gap-10 lg:p-10`}>
         <div className="flex min-w-0 flex-col justify-between gap-7">
           <div>
             <p className="flex items-center gap-2 text-[11px] font-medium text-emerald-300/90">
@@ -100,7 +112,7 @@ export default function MatchdayHero({ matches, loading, counts, avgConfidence, 
             {loading ? (
               <Skeleton className="mt-3 h-9 w-72 max-w-full" />
             ) : (
-              <SplitHeading key={counts.total} className="mt-3 max-w-xl text-[26px] font-semibold leading-[1.15] tracking-[-0.02em] text-white sm:text-[34px]">
+              <SplitHeading key={counts.total} className="mt-3 max-w-xl text-[30px] font-semibold leading-[1.08] tracking-[-0.03em] text-white sm:text-[44px]">
                 {counts.total === 0
                   ? "No fixtures in the next seven days."
                   : `${counts.safe} strong ${counts.safe === 1 ? "signal" : "signals"} across ${counts.total} fixtures.`}
@@ -124,7 +136,7 @@ export default function MatchdayHero({ matches, loading, counts, avgConfidence, 
           </dl>
         </div>
 
-        <div className="min-w-0">
+        <div className="min-w-0 lg:self-end">
           <h2 className="mb-2.5 text-[11px] font-medium text-slate-400">Strongest calls</h2>
           {loading ? (
             <div className="space-y-2">
@@ -161,6 +173,7 @@ export default function MatchdayHero({ matches, loading, counts, avgConfidence, 
           )}
         </div>
       </div>
+      {!loading && <FixtureTicker matches={matches} />}
     </section>
   );
 }
